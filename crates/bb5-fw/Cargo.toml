@@ -1,0 +1,8 @@
+[package]
+name = "bb5-fw"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
