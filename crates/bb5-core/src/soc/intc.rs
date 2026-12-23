@@ -61,6 +61,12 @@ impl Intc {
         self.update();
     }
 
+    /// Drop a latched event.
+    pub fn withdraw(&mut self, source: usize) {
+        self.pending[source] = false;
+        self.update();
+    }
+
     /// Follow a device's interrupt output.
     pub fn set_level(&mut self, source: usize, active: bool) {
         if self.level[source] != active {
@@ -113,5 +119,21 @@ impl Intc {
     }
     pub fn enabled(&self) -> Vec<usize> {
         (0..SOURCES).filter(|&i| self.enabled[i]).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn withdrawn_event_does_not_fire_when_enabled() {
+        let mut c = Intc::default();
+        c.raise(0x24);
+        c.withdraw(0x24);
+        c.write(0x0c, 0x24);
+        assert!(!c.lines[0]);
+        c.raise(0x24);
+        assert!(c.lines[0]);
     }
 }

@@ -29,6 +29,8 @@ const I2C_SOURCE: usize = 0x7b;
 /// GenIO outputs wired to the displays (chip selects active low, shared reset active low).
 const LCD_SELECT: [usize; 2] = [26, 47];
 const LCD_RESET: usize = 55;
+/// GenIO inputs from the displays' tearing signals.
+const LCD_TEARING: [usize; 2] = [25, 46];
 /// Assumed DMA pace, in cycles per byte.
 const DMA_CYCLES: u64 = 4;
 /// Interrupt sources of the two timers.
@@ -165,11 +167,27 @@ impl Soc {
             self.dsp.run(self.cycles, &mut self.iram, &mut self.sdram);
             self.dsp_changed();
         }
+        if self.lcd.due.is_some_and(|due| self.cycles >= due) {
+            self.refresh();
+        }
         if self.cbus.due.is_some_and(|due| self.cycles >= due) {
             self.cbus.run(self.cycles);
             self.wires();
         }
         self.schedule();
+    }
+
+    /// Keep the displays' tearing signals going.
+    fn refresh(&mut self) {
+        let due = self.lcd.due;
+        self.lcd.refresh(self.cycles);
+        if self.lcd.due != due {
+            for (pin, high) in LCD_TEARING.into_iter().zip(self.lcd.tearing()) {
+                self.gpio.set_input(pin, high);
+            }
+            self.wires();
+            self.schedule();
+        }
     }
 
     /// Pass the DSP's doorbells on to the interrupt controller.
@@ -260,6 +278,7 @@ impl Soc {
             .chain(self.dma.channels.iter().filter_map(|c| c.done))
             .chain(self.dsp.due)
             .chain(self.cbus.due)
+            .chain(self.lcd.due)
             .min()
             .unwrap();
     }
@@ -283,7 +302,11 @@ impl Soc {
 
     fn modelled_write(&mut self, pa: u32, v: u32) -> bool {
         match pa {
-            0x2002_2200..=0x2002_22ff => self.lcd.write(pa & 0xff, v),
+            0x2002_2200..=0x2002_22ff => {
+                let done = self.lcd.write(pa & 0xff, v);
+                self.refresh();
+                done
+            }
             0x2003_1c00..=0x2003_1dff => {
                 let done = self.gpio.write(pa & 0x1ff, v);
                 self.lcd.selected = LCD_SELECT.map(|pin| !self.gpio.driven(pin));
@@ -312,7 +335,13 @@ impl Soc {
                 known
             }
             0x2004_0100..=0x2004_01ff => {
-                let done = self.timers[(pa >> 7 & 1) as usize].write(pa & 0x7f, v, self.cycles);
+                let timer = (pa >> 7 & 1) as usize;
+                // Loading a new count withdraws an expiry that was never served: the firmware
+                // stops a timer only by disabling its source, then loads and enables again.
+                if pa & 0x7f == 0x28 {
+                    self.intc.withdraw(TIMER_SOURCES[timer]);
+                }
+                let done = self.timers[timer].write(pa & 0x7f, v, self.cycles);
                 self.schedule();
                 done
             }
