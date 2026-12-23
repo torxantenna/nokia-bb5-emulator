@@ -170,7 +170,7 @@ impl Soc {
         if self.lcd.due.is_some_and(|due| self.cycles >= due) {
             self.refresh();
         }
-        if self.cbus.due.is_some_and(|due| self.cycles >= due) {
+        if self.cbus.due().is_some_and(|due| self.cycles >= due) {
             self.cbus.run(self.cycles);
             self.wires();
         }
@@ -277,7 +277,7 @@ impl Soc {
             .map(|t| t.due())
             .chain(self.dma.channels.iter().filter_map(|c| c.done))
             .chain(self.dsp.due)
-            .chain(self.cbus.due)
+            .chain(self.cbus.due())
             .chain(self.lcd.due)
             .min()
             .unwrap();

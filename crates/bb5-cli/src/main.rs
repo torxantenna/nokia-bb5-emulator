@@ -9,11 +9,12 @@ const USAGE: &str = "usage: bb5 info ZIP
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
-                   [--calls ADDR,...] [--watch PHYSICAL,...] [--until-color RRGGBB]
+                   [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
                    [--key NUMBER@SECONDS]...
 ADDR is hexadecimal. --io logs every device access.
---power says how long the power key is held from the start (1 second); --key taps a keypad key.";
+--power says how long the power key is held from the start (1 second); --key taps a keypad key.
+--calls logs calls to functions, from --after on; --call-memory adds what their arguments point to.";
 
 fn main() -> ExitCode {
     match run() {
@@ -30,6 +31,8 @@ enum Input {
     Pin(usize, bool),
     Key(usize, bool),
     Power(bool),
+    /// Start logging calls to these functions.
+    Log(Vec<u32>),
 }
 
 /// Virtual time in cycles.
@@ -66,7 +69,8 @@ fn run() -> Result<(), String> {
     let mut watches = vec![];
     let mut inputs: Vec<(u64, Input)> = vec![(0, Input::Power(true))];
     let mut power = CPU_HZ;
-    let (mut calls, mut until) = (vec![], None);
+    let mut after = 0;
+    let (mut calls, mut call_memory, mut until) = (vec![], false, None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -79,6 +83,8 @@ fn run() -> Result<(), String> {
                 let (at, n) = v.split_once(':').ok_or("--dump ADDR:WORDS")?;
                 dumps.push((hex(at)?, n.parse::<u32>().map_err(|_| "bad word count")?));
             }
+            "--after" => after = cycles(&value()?)?,
+            "--call-memory" => call_memory = true,
             "--calls" => {
                 for a in value()?.split(',') {
                     calls.push(hex(a)?);
@@ -126,7 +132,8 @@ fn run() -> Result<(), String> {
     m.soc.verbose = io;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
-    m.calls = calls;
+    inputs.push((after, Input::Log(calls)));
+    m.call_memory = call_memory;
     m.watches = watches;
 
     let start = std::time::Instant::now();
@@ -140,6 +147,7 @@ fn run() -> Result<(), String> {
             match input {
                 Input::Pin(pin, level) => m.soc.set_pin(pin, level),
                 Input::Key(key, down) => m.soc.set_key(key, down),
+                Input::Log(calls) => m.calls = calls,
                 Input::Power(down) => m.soc.set_power_key(down),
             }
         }
@@ -181,7 +189,7 @@ fn run() -> Result<(), String> {
         println!("recent branches, newest first: {}", b.join(" "));
     }
     if stop != Stop::Budget || report {
-        println!("likely callers, innermost first: {}", callers(&mut m).join(" "));
+        println!("likely callers, innermost first: {}", m.callers().join(" "));
     }
     for (at, words) in dumps {
         println!("{at:08x} is physical {:08x?}", m.cpu.physical(&mut m.soc, at));
@@ -217,26 +225,3 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// Return addresses found on the stack: values that point just after a call. The firmware keeps no
-/// frame pointers, so stale entries are possible.
-fn callers(m: &mut Machine) -> Vec<String> {
-    let (sp, mut found) = (m.cpu.r[13], vec![format!("{:x}", m.cpu.r[14] & !1)]);
-    for i in 0..256 {
-        let Some(v) = m.cpu.peek32(&mut m.soc, sp + 4 * i) else { break };
-        if v >> 24 != 0xf0 && v >> 24 != 0xf1 && v >> 24 != 0xfe {
-            continue;
-        }
-        let call = if v & 1 != 0 {
-            let at = v & !1;
-            let half = |m: &mut Machine, a: u32| m.cpu.peek32(&mut m.soc, a & !3).map_or(0, |w| w >> ((a & 2) * 8) & 0xffff);
-            let (first, second) = (half(m, at - 4), half(m, at - 2));
-            first >> 11 == 0x1e && matches!(second >> 11, 0x1d | 0x1f) || second & 0xff87 == 0x4780
-        } else {
-            v & 3 == 0 && m.cpu.peek32(&mut m.soc, v - 4).is_some_and(|w| w >> 24 & 0xf == 0xb || w >> 25 == 0x7d)
-        };
-        if call {
-            found.push(format!("{:x}", v & !1));
-        }
-    }
-    found
-}
