@@ -11,6 +11,17 @@ pub const ROM_ENTRY: u32 = 0xffff_0808;
 const SERVICE_ID: [u32; 3] = [0x96bd_0fab, 0x71c2_2aaf, 0xaf64_62d2];
 /// Signed image check; MCUSW runs it over the DSP code before starting the DSP.
 const SERVICE_VERIFY_IMAGE: u32 = 0x14;
+/// Runs one of the protected applications in flash.
+const SERVICE_RUN: u32 = 0x12;
+/// The table of protected applications: 32-byte entries, offset first, name at 0x14.
+const APPLICATIONS: u32 = 0x49700;
+/// Commands of the application PA_CRYPT: undo and make a sealed copy that only this phone can read.
+const CRYPT_OPEN: u8 = 0x0b;
+const CRYPT_SEAL: u8 = 0x0c;
+/// Bytes a sealed copy has in front of the data. A real one is made with a key inside the chip; ours
+/// has a check value, the length and zeros, and a fixed key, so it protects nothing.
+const SEAL: u32 = 0x20;
+const SEAL_KEY: (u64, u64) = (0x656d_756c_6174_6f72, 0x6e6f_7420_7365_6372);
 const SUCCESS: u32 = 1;
 const FAILURE: u32 = 0;
 
@@ -20,6 +31,8 @@ pub struct Hle {
     pub unknown_rom_calls: std::collections::BTreeMap<u32, u64>,
     /// Secure services requested, by number: calls and the last caller.
     pub services: std::collections::BTreeMap<u32, (u64, u32)>,
+    /// Protected applications requested, by name and command: calls and the last result.
+    pub applications: std::collections::BTreeMap<(String, u8), (u64, u32)>,
 }
 
 impl Hle {
@@ -38,7 +51,7 @@ impl Hle {
             self.note("boot ROM: image verification reported success");
             SUCCESS
         } else if id[..3] == SERVICE_ID {
-            self.service(id[3] >> 16, cpu.r[14])
+            self.service(id[3] >> 16, cpu, soc)
         } else {
             return false;
         };
@@ -47,13 +60,170 @@ impl Hle {
     }
 
     /// Services we cannot reproduce report failure; the firmware has a path for that.
-    fn service(&mut self, number: u32, caller: u32) -> u32 {
+    fn service(&mut self, number: u32, cpu: &mut Cpu, soc: &mut Soc) -> u32 {
         let entry = self.services.entry(number).or_default();
-        *entry = (entry.0 + 1, caller);
-        if number == SERVICE_VERIFY_IMAGE {
-            self.note("boot ROM: signed image check reported success");
-            return SUCCESS;
+        *entry = (entry.0 + 1, cpu.r[14]);
+        match number {
+            SERVICE_VERIFY_IMAGE => {
+                self.note("boot ROM: signed image check reported success");
+                SUCCESS
+            }
+            SERVICE_RUN => self.application(cpu, soc),
+            _ => FAILURE,
         }
-        FAILURE
+    }
+
+    /// Run a protected application: r2 is its code, and the stack holds the addresses of a request and
+    /// a reply. All addresses are physical.
+    fn application(&mut self, cpu: &mut Cpu, soc: &mut Soc) -> u32 {
+        let argument = |cpu: &mut Cpu, soc: &mut Soc, i: u32| cpu.peek32(soc, cpu.r[13] + 4 * i).unwrap_or(0);
+        let (request, reply) = (argument(cpu, soc, 0), argument(cpu, soc, 1));
+        let entry = (0..32).map(|i| APPLICATIONS + 32 * i).find(|&e| APPLICATIONS.wrapping_add(soc.read32(e)) == cpu.r[2]);
+        let name = entry.map_or("unknown".into(), |e| (e + 0x14..e + 0x20).map(|a| soc.read8(a)).take_while(|&b| b != 0).map(char::from).collect::<String>());
+        let command = soc.read8(request + 2);
+        let result = match (name.as_str(), command) {
+            ("PA_CRYPT", CRYPT_OPEN) => {
+                self.note("protected application: opened a copy sealed by this emulator");
+                open(soc, request, reply)
+            }
+            ("PA_CRYPT", CRYPT_SEAL) => {
+                self.note("protected application: sealed data with a fixed key");
+                seal(soc, request, reply)
+            }
+            _ => FAILURE,
+        };
+        let entry = self.applications.entry((name, command)).or_default();
+        *entry = (entry.0 + 1, result);
+        result
+    }
+}
+
+/// The parts of a PA_CRYPT request: a purpose number and argument, which select the key, then the
+/// data's address and its length.
+fn crypt_request(soc: &mut Soc, request: u32) -> ([u8; 8], u32, u32) {
+    let purpose = std::array::from_fn(|i| soc.read8(request + 4 + i as u32));
+    (purpose, soc.read32(request + 0xc), soc.read32(request + 0x10))
+}
+
+/// Write the reply: status, and the length of the data written.
+fn crypt_reply(soc: &mut Soc, reply: u32, length: u32) -> u32 {
+    soc.write32(reply, SUCCESS);
+    soc.write32(reply + 8, length);
+    SUCCESS
+}
+
+fn seal(soc: &mut Soc, request: u32, reply: u32) -> u32 {
+    let (purpose, from, length) = crypt_request(soc, request);
+    let (total, to) = (soc.read32(request + 0x14), soc.read32(reply + 4));
+    if total < SEAL || length > total - SEAL {
+        return FAILURE;
+    }
+    // The space after the data, up to a multiple of 16 bytes, is sealed as zeros.
+    let mut data: Vec<u8> = (0..total - SEAL).map(|i| if i < length { soc.read8(from + i) } else { 0 }).collect();
+    let check = check_value(&purpose, length, &data);
+    scramble(&check, &mut data);
+    let header = check.iter().copied().chain(length.to_le_bytes()).chain([0; 12]);
+    for (i, b) in header.chain(data).enumerate() {
+        soc.write8(to + i as u32, b);
+    }
+    crypt_reply(soc, reply, total)
+}
+
+fn open(soc: &mut Soc, request: u32, reply: u32) -> u32 {
+    let (purpose, from, total) = crypt_request(soc, request);
+    let to = soc.read32(reply + 4);
+    let mut bytes = (0..total).map(|i| soc.read8(from + i)).collect::<Vec<_>>();
+    if total < SEAL {
+        return FAILURE;
+    }
+    let mut data = bytes.split_off(SEAL as usize);
+    let length = u32::from_le_bytes(bytes[16..20].try_into().unwrap());
+    let check: [u8; 16] = bytes[..16].try_into().unwrap();
+    scramble(&check, &mut data);
+    if length as usize > data.len() || check != check_value(&purpose, length, &data) {
+        return FAILURE;
+    }
+    for (i, b) in data.into_iter().take(length as usize).enumerate() {
+        soc.write8(to + i as u32, b);
+    }
+    crypt_reply(soc, reply, length)
+}
+
+fn check_value(purpose: &[u8; 8], length: u32, data: &[u8]) -> [u8; 16] {
+    let mut out = [0; 16];
+    for (i, half) in out.chunks_mut(8).enumerate() {
+        let message = [&[i as u8][..], purpose, &length.to_le_bytes(), data].concat();
+        half.copy_from_slice(&siphash(SEAL_KEY, &message).to_le_bytes());
+    }
+    out
+}
+
+fn scramble(check: &[u8; 16], data: &mut [u8]) {
+    for (i, chunk) in data.chunks_mut(8).enumerate() {
+        let stream = siphash(SEAL_KEY, &[&[2][..], check, &(i as u32).to_le_bytes()].concat()).to_le_bytes();
+        chunk.iter_mut().zip(stream).for_each(|(b, s)| *b ^= s);
+    }
+}
+
+/// SipHash-2-4. Kept here because sealed data ends up in saved flash, so it must never change.
+fn siphash((k0, k1): (u64, u64), message: &[u8]) -> u64 {
+    let mut v = [k0 ^ 0x736f_6d65_7073_6575, k1 ^ 0x646f_7261_6e64_6f6d, k0 ^ 0x6c79_6765_6e65_7261, k1 ^ 0x7465_6462_7974_6573];
+    let round = |v: &mut [u64; 4]| {
+        v[0] = v[0].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(13) ^ v[0];
+        v[0] = v[0].rotate_left(32);
+        v[2] = v[2].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(16) ^ v[2];
+        v[0] = v[0].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(21) ^ v[0];
+        v[2] = v[2].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(17) ^ v[2];
+        v[2] = v[2].rotate_left(32);
+    };
+    let mut padded = message.to_vec();
+    padded.resize(message.len() / 8 * 8 + 7, 0);
+    padded.push(message.len() as u8);
+    for word in padded.chunks_exact(8) {
+        let m = u64::from_le_bytes(word.try_into().unwrap());
+        v[3] ^= m;
+        (0..2).for_each(|_| round(&mut v));
+        v[0] ^= m;
+    }
+    v[2] ^= 0xff;
+    (0..4).for_each(|_| round(&mut v));
+    v[0] ^ v[1] ^ v[2] ^ v[3]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sealed_data_opens_again_unless_damaged() {
+        let mut soc = Soc::new(vec![0xff; 0x10000]);
+        const RAM: u32 = 0x1000_0000;
+        let (request, reply, buffer) = (RAM, RAM + 0x40, RAM + 0x100);
+        let prepare = |soc: &mut Soc, from: u32, length: u32, room: u32, to: u32| {
+            for (at, v) in [(4, 0xf), (8, 1), (0xc, from), (0x10, length), (0x14, room)] {
+                soc.write32(request + at, v);
+            }
+            soc.write32(reply + 4, to);
+        };
+        (0..5).for_each(|i| soc.write8(buffer + SEAL + i, 10 + i as u8));
+        // The firmware seals in place, with the data where it will end up.
+        prepare(&mut soc, buffer + SEAL, 5, 0x30, buffer);
+        assert_eq!((seal(&mut soc, request, reply), soc.read32(reply + 8)), (SUCCESS, 0x30));
+        assert_ne!(soc.read8(buffer + SEAL), 10);
+        prepare(&mut soc, buffer, 0x30, 0x10, buffer + 0x100);
+        assert_eq!((open(&mut soc, request, reply), soc.read32(reply + 8)), (SUCCESS, 5));
+        assert_eq!(soc.read8(buffer + 0x104), 14);
+        soc.write8(buffer + 0x28, 1);
+        assert_eq!(open(&mut soc, request, reply), FAILURE);
+    }
+
+    #[test]
+    fn siphash_matches_its_published_test_vector() {
+        let message: Vec<u8> = (0..15).collect();
+        assert_eq!(siphash((0x0706_0504_0302_0100, 0x0f0e_0d0c_0b0a_0908), &message), 0xa129_ca61_49be_45e5);
     }
 }
