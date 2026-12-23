@@ -42,7 +42,7 @@ Linux with X11 only. Building it on Linux needs the ALSA development files (`lib
 
 In the browser, use the buttons under "Memory card". On the desktop, drop files on the window; the card is kept beside the
 zip, as `firmware.card`, and `--card FILE` uses another card image. Pictures, music and videos go into the card's `Images`,
-`Music` and `Videos` folders. On the phone they are under Menu, Tones & Graphics, Memory card.
+`Music` and `Videos` folders. On the phone they are under Menu, My Stuff, Tones & Graphics, MEMORY CARD.
 
 The phone looks for a card only when it starts, so it starts again after each change made from outside. To get files off
 the card on the desktop, close the window first:
