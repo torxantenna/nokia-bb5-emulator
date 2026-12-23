@@ -7,6 +7,10 @@
 /// text only comes out upright if the mounting undoes that.
 const MOUNTING: u8 = 0xc0;
 
+/// Refresh period and vertical blanking time. Assumed: 60 Hz is typical for such panels.
+const FRAME: u64 = super::timer::CPU_HZ / 60;
+const BLANKING: u64 = super::timer::CPU_HZ / 1000;
+
 /// A DCS display controller with its frame memory.
 pub struct Panel {
     pub width: usize,
@@ -19,6 +23,8 @@ pub struct Panel {
     pub changes: u64,
     pub sleeping: bool,
     pub on: bool,
+    /// The tearing signal is enabled.
+    tearing: bool,
     partial: bool,
     idle: bool,
     inverted: bool,
@@ -44,6 +50,7 @@ impl Panel {
             changes: 0,
             sleeping: true,
             on: false,
+            tearing: false,
             partial: false,
             idle: false,
             inverted: false,
@@ -79,10 +86,12 @@ impl Panel {
             0x28 => self.on = false,
             0x29 => self.on = true,
             0x2c => self.cursor = (self.window[0][0], self.window[1][0]),
+            0x34 => self.tearing = false,
+            0x35 => self.tearing = true,
             0x38 => self.idle = false,
             0x39 => self.idle = true,
             // Windows, partial area, address mode, pixel format, tearing output and reads.
-            0x00 | 0x2a | 0x2b | 0x30 | 0x34..=0x36 | 0x3a | 0x09..=0x0f | 0x04 | 0xda..=0xdc => {}
+            0x00 | 0x2a | 0x2b | 0x30 | 0x36 | 0x3a | 0x09..=0x0f | 0x04 | 0xda..=0xdc => {}
             _ if !self.unknown.contains(&c) => self.unknown.push(c),
             _ => {}
         }
@@ -183,6 +192,9 @@ pub struct Lcd {
     /// Bytes left in the running transfer.
     left: u32,
     data: bool,
+    /// Next change of the tearing signals, and whether the panels are in vertical blanking.
+    pub due: Option<u64>,
+    blanking: bool,
     /// Bus reads still to answer, first byte last.
     replies: Vec<u8>,
 }
@@ -200,12 +212,29 @@ impl Default for Lcd {
             selected: [false; 2],
             left: 0,
             data: false,
+            due: None,
+            blanking: false,
             replies: Vec::new(),
         }
     }
 }
 
 impl Lcd {
+    /// Start or advance the panels' refresh timing, which matters only while a tearing signal is on.
+    pub fn refresh(&mut self, now: u64) {
+        if !self.panels.iter().any(|p| p.tearing) {
+            (self.due, self.blanking) = (None, false);
+        } else if self.due.is_none_or(|due| now >= due) {
+            self.blanking = self.due.is_some() && !self.blanking;
+            self.due = Some(now + if self.blanking { BLANKING } else { FRAME - BLANKING });
+        }
+    }
+
+    /// Tearing signals: high during vertical blanking.
+    pub fn tearing(&self) -> [bool; 2] {
+        [0, 1].map(|i| self.blanking && self.panels[i].tearing && !self.panels[i].sleeping)
+    }
+
     pub fn read(&mut self, offset: u32) -> Option<u32> {
         match offset {
             // Idle and FIFO empty: transfers finish at once.
