@@ -7,7 +7,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: bb5 info ZIP
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
-                   [--flash FILE] [--save-flash FILE] [--stuck READS]
+                   [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
 ADDR is hexadecimal. --io logs every device access.";
 
 fn main() -> ExitCode {
@@ -45,7 +45,7 @@ fn run() -> Result<(), String> {
     }
     let (mut version, mut count, mut breaks, mut dumps) = (None, 50_000_000u64, vec![], vec![]);
     let (mut quiet, mut io, mut exceptions, mut report) = (false, false, false, false);
-    let (mut flash_in, mut flash_out, mut stuck) = (None, None, None);
+    let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
         match a.as_str() {
@@ -60,6 +60,7 @@ fn run() -> Result<(), String> {
             "--flash" => flash_in = Some(value()?),
             "--save-flash" => flash_out = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
+            "--screens" => screens = Some(value()?),
             "--quiet" => quiet = true,
             "--io" => io = true,
             "--exceptions" => exceptions = true,
@@ -93,6 +94,14 @@ fn run() -> Result<(), String> {
             break stop;
         }
     };
+    if let Some(prefix) = screens {
+        for (name, panel) in [("main", &m.soc.lcd.panels[0]), ("outer", &m.soc.lcd.panels[1])] {
+            println!("{name} display: visible {}, {} changes, unknown commands {:x?}", panel.visible(), panel.changes, panel.unknown);
+            let mut ppm = format!("P6 {} {} 255\n", panel.width, panel.height).into_bytes();
+            ppm.extend(panel.pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+            std::fs::write(format!("{prefix}-{name}.ppm"), ppm).map_err(|e| e.to_string())?;
+        }
+    }
     if let Some(path) = flash_out {
         std::fs::write(path, &m.soc.nor.bytes).map_err(|e| e.to_string())?;
     }

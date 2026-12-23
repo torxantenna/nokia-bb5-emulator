@@ -123,7 +123,7 @@ impl Soc {
             otg: Default::default(),
             mmc: Default::default(),
             semaphores: [false; 31],
-            timers: Default::default(),
+            timers: [timer::Timer::new(timer::SLEEP_HZ), timer::Timer::new(timer::TIMER_HZ)],
             next_event: u64::MAX,
             parked_sdram: Vec::new(),
             registers: BTreeMap::new(),
