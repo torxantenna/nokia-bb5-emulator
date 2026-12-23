@@ -4,9 +4,9 @@ An emulator for the Nokia 6555b (RM-289), a BB5 phone with the RAP3G chip. It ru
 browser or as a desktop program. Both use the same Rust core, so they behave the same to the instruction.
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
-the fold, clock, power off and on, and saving the phone.
+the fold, clock, power off and on, key tones, ringtones and music, a memory card, and saving the phone.
 
-**Does not:** sound, SIM card, network and calls, microSD, Bluetooth, USB, camera. The DSP, the radio and the boot
+**Does not:** SIM card, network and calls, microphone, Bluetooth, USB, camera. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -26,6 +26,8 @@ python3 -m http.server -d web 8000
 
 Open http://localhost:8000 and choose the zip. The firmware and the phone are kept in the browser's own storage.
 
+Sound starts with the first click or key, as browsers require.
+
 ## Desktop
 
 ```bash
@@ -33,7 +35,24 @@ cargo run --release -p bb5-desktop -- firmware.zip
 ```
 
 The phone is saved beside the zip, as `firmware.phone`, when you close the window. `--new` starts afresh. Tested on
-Linux with X11 only.
+Linux with X11 only. Building it on Linux needs the ALSA development files (`libasound2-dev` on Debian and Ubuntu), or
+`--no-default-features` for a version without sound.
+
+## Memory card
+
+In the browser, use the buttons under "Memory card". On the desktop, drop files on the window; the card is kept beside the
+zip, as `firmware.card`, and `--card FILE` uses another card image. Pictures, music and videos go into the card's `Images`,
+`Music` and `Videos` folders. On the phone they are under Menu, Tones & Graphics, Memory card.
+
+The phone looks for a card only when it starts, so it starts again after each change made from outside. To get files off
+the card on the desktop, close the window first:
+
+```bash
+cargo run --release -p bb5-cli -- card list firmware.card
+```
+```bash
+cargo run --release -p bb5-cli -- card get firmware.card Images/photo.jpg
+```
 
 ## Keys
 
@@ -62,6 +81,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --key select@19 --key right-s
 | Folder | Content |
 |---|---|
 | `crates/bb5-fw` | Firmware files, flash image |
+| `crates/bb5-card` | Files on the memory card |
 | `crates/bb5-core` | CPU, devices, DSP stand-in, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |

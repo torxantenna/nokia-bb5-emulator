@@ -36,7 +36,8 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Meaning of the shared value table (IDs 2 to 14) | Published with zero values. The audio code reads 2 to 8 |
 | Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), f0 (03), ed (03, 86, 87), fd (25, 26) | None is sent. No harm seen so far |
 | Radio: GSM and WCDMA | No network. The signal icon shows no coverage |
-| Sound | PCM is collected but played nowhere. Startup music arrives as silence for reasons not looked into. Key tones (message f3, id 0: frequencies in quarter hertz) are not produced. Ring sizes and sample rates are inferred |
+| Sound | Music and tones play. The MCU decodes and mixes music itself, so the DSP's program is not needed for it. Ring sizes, block lengths and the loudness of tones are ours. Loudspeaker, earpiece and headset are not told apart, and the phone's own amplifier and equalizer settings are ignored |
+| Microphone | Recording rings run, and carry silence |
 | Speech codecs, echo control | None |
 
 ## Devices not modelled
@@ -44,14 +45,27 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Device | What the firmware sees |
 |---|---|
 | SIM card | Empty slot |
-| microSD card | Empty slot; the controller itself exists |
 | USB | No cable |
 | Bluetooth | No answer |
 | Camera (I2C address 0x10) | No answer |
 | Serial streams (ring DMA at 0x20042400) | Registers hold values, no data moves |
 | Vibration, lights | Ignored; the lights are not shown |
 
+## The microSD card
+
+Reading, writing, renaming, deleting and formatting work with cards of up to 2 GB.
+
+| Missing | Effect |
+|---|---|
+| How the phone notices that a card was put in or taken out | We found no such signal. The firmware arms no input pin for it, and none of the power chips' unmasked interrupts leads to the card. It looks for a card when it starts and keeps what it read, so a card changed while it runs would be damaged at the next write. Both front ends therefore start the phone again after each change. The real phone may have a switch that we have not recognised |
+| Cards over 2 GB (SDHC) | Not offered. The firmware does ask for them |
+| Timing | Transfers and writes take almost no time |
+| Protection (CPRM), passwords | Not modelled |
+
 ## Not tested
 
+- Sound by ear. A song played by the phone was compared with another decoder's output, and key tones with the
+  standard's frequencies; nobody has listened to it yet.
+- Sound on a real device: the desktop version was tried with a virtual one.
 - The desktop version on Windows and macOS.
 - Real phones for comparison. Every claim here comes from the firmware's behaviour.

@@ -285,7 +285,7 @@ mod tests {
         h.command(0x290c, 0).unwrap();
 
         h.command(0xb112, 0x4000).unwrap();
-        assert!((0..512u32).all(|i| h.0.read(DATA, h.1) == Some(i * 7 & 0xffff)));
+        assert!((0..512u32).all(|i| h.0.read(DATA, h.1) == Some((i * 7) & 0xffff)));
         h.wait(BLOCKS_DONE);
         h.command(0x290c, 0).unwrap();
         h.size(512);
