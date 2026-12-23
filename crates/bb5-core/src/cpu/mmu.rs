@@ -252,6 +252,28 @@ impl Mmu {
     }
 }
 
+// Cached translations are not saved; `flush` drops the ones there are.
+impl State for Mmu {
+    fn save(&self, out: &mut Vec<u8>) {
+        let Mmu { control, table, domains, data_status, prefetch_status, fault_address, process, context, .. } = self;
+        [*control, *table, *domains, *data_status, *prefetch_status, *fault_address, *process, *context].save(out);
+        self.lockdown.save(out);
+        self.tcm.save(out);
+        self.prefetched.save(out);
+    }
+    fn load(&mut self, from: &mut &[u8]) -> Result<(), Error> {
+        let Mmu { control, table, domains, data_status, prefetch_status, fault_address, process, context, .. } = self;
+        for r in [control, table, domains, data_status, prefetch_status, fault_address, process, context] {
+            r.load(from)?;
+        }
+        self.lockdown.load(from)?;
+        self.tcm.load(from)?;
+        self.prefetched.load(from)?;
+        self.flush();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,27 +307,5 @@ mod tests {
             assert_eq!(m.data(&mut Table(0xfff << 20), 0x1234_5678, false, true).ok(), Some((i & 0xff) << 20 | 0x4_5678));
             m.write(8, 0, 7, 0, 0);
         }
-    }
-}
-
-// Cached translations are not saved; `flush` drops the ones there are.
-impl State for Mmu {
-    fn save(&self, out: &mut Vec<u8>) {
-        let Mmu { control, table, domains, data_status, prefetch_status, fault_address, process, context, .. } = self;
-        [*control, *table, *domains, *data_status, *prefetch_status, *fault_address, *process, *context].save(out);
-        self.lockdown.save(out);
-        self.tcm.save(out);
-        self.prefetched.save(out);
-    }
-    fn load(&mut self, from: &mut &[u8]) -> Result<(), Error> {
-        let Mmu { control, table, domains, data_status, prefetch_status, fault_address, process, context, .. } = self;
-        for r in [control, table, domains, data_status, prefetch_status, fault_address, process, context] {
-            r.load(from)?;
-        }
-        self.lockdown.load(from)?;
-        self.tcm.load(from)?;
-        self.prefetched.load(from)?;
-        self.flush();
-        Ok(())
     }
 }

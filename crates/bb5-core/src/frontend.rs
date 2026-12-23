@@ -2,6 +2,7 @@
 
 use crate::soc::timer::CPU_HZ;
 use crate::{Machine, Stop};
+use std::collections::VecDeque;
 
 /// Cycles between looks at the outside world.
 const SLICE: u64 = CPU_HZ / 1000;
@@ -33,6 +34,51 @@ impl Pace {
     }
 }
 
+/// Samples to have in hand before playing: 60 ms.
+const LEAD: usize = 48 * 60;
+
+/// Evens out the arrival of sound between the phone and a sound device. When the phone cannot keep
+/// up there are pauses, not noise.
+#[derive(Default)]
+pub struct Speaker {
+    waiting: VecDeque<[i16; 2]>,
+    playing: bool,
+    last: [f32; 2],
+    /// How far between two of the phone's samples the device is.
+    between: f32,
+}
+
+impl Speaker {
+    /// Sound from the phone, at 48 kHz.
+    pub fn push(&mut self, sound: &[[i16; 2]]) {
+        self.waiting.extend(sound);
+        // Too far behind, for example after the device was asleep.
+        if self.waiting.len() > 4 * LEAD {
+            self.waiting.drain(..self.waiting.len() - LEAD);
+        }
+        self.playing |= self.waiting.len() >= LEAD;
+    }
+
+    /// Next sample for a device with this sample rate, from -1 to 1.
+    pub fn next(&mut self, rate: u32) -> [f32; 2] {
+        self.between += 48_000.0 / rate as f32;
+        while self.between >= 1.0 {
+            self.between -= 1.0;
+            let sample = if self.playing { self.waiting.pop_front() } else { None };
+            match sample {
+                Some(s) => self.last = s.map(|v| v as f32 / 32768.0),
+                None => {
+                    self.playing = false;
+                    self.last = self.last.map(|v| v * 0.99);
+                }
+            }
+        }
+        let next = if self.playing { self.waiting.front().map(|s| s.map(|v| v as f32 / 32768.0)) } else { None };
+        let next = next.unwrap_or(self.last);
+        std::array::from_fn(|i| self.last[i] + (next[i] - self.last[i]) * self.between)
+    }
+}
+
 /// Switch on a phone that has just been put together, holding the power key for its first second.
 pub fn switch_on(m: &mut Machine) -> Stop {
     m.soc.set_power_key(true);
@@ -56,6 +102,21 @@ pub fn describe(stop: Stop) -> Option<String> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn the_speaker_waits_and_pauses_quietly() {
+        let mut s = Speaker::default();
+        s.push(&[[16384; 2]; 100]);
+        assert_eq!(s.next(48_000), [0.0; 2]);
+        assert_eq!(s.waiting.len(), 100, "waiting sound is kept");
+        s.push(&[[16384; 2]; LEAD]);
+        let heard: Vec<_> = (0..LEAD * 2).map(|_| s.next(96_000)[0]).collect();
+        assert!(heard[10..].iter().all(|&v| v == 0.5));
+        (0..2000).for_each(|_| assert!((0.0..=0.5).contains(&s.next(48_000)[0])));
+        assert!(s.next(48_000)[0] < 0.001);
+        s.push(&[[0; 2]; 100 * LEAD]);
+        assert_eq!(s.waiting.len(), LEAD);
+    }
 
     #[test]
     fn a_slow_host_drops_time_instead_of_piling_it_up() {

@@ -108,6 +108,7 @@ fn run() -> Result<(), String> {
     let (mut calls, mut call_memory, mut until) = (vec![], false, None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     let (mut sound, mut load, mut save) = (None, None, None);
+    let mut heard = Vec::new();
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -216,6 +217,9 @@ fn run() -> Result<(), String> {
         let changes = m.soc.lcd.panels[0].changes;
         let before: std::collections::BTreeMap<u32, u64> = m.soc.unmodelled.iter().map(|(a, t)| (*a, t.reads)).collect();
         let stop = m.run(slice);
+        if sound.is_some() {
+            heard.extend(m.soc.take_sound());
+        }
         left -= slice;
         if let Some(counts) = profile.as_mut().filter(|_| resolution != u64::MAX) {
             let mut chain = if m.cpu.halted { vec!["idle".to_string()] } else { m.callers() };
@@ -287,7 +291,7 @@ fn run() -> Result<(), String> {
         }
     }
     if let Some(path) = sound {
-        std::fs::write(&path, wav(&m.soc.dsp.take_sound())).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(&path, wav(&heard)).map_err(|e| format!("{path}: {e}"))?;
     }
     if report {
         println!("replaced behaviour: {:?}", m.hle.used);
