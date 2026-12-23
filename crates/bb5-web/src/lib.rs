@@ -97,6 +97,17 @@ pub extern "C" fn run(limit: f64) -> u32 {
     })
 }
 
+/// Switch the phone off and on, whatever it was doing. Its flash and clock stay.
+#[no_mangle]
+pub extern "C" fn restart() {
+    with(|m| {
+        if let Some(machine) = &mut m.machine {
+            machine.power_on();
+            frontend::switch_on(machine);
+        }
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn switch_on() -> u32 {
     with(|m| match &mut m.machine {
@@ -198,12 +209,12 @@ pub extern "C" fn trace() {
     })
 }
 
-/// Put the whole phone in the output, or only its flash.
+/// Put the whole phone in the output.
 #[no_mangle]
-pub extern "C" fn save(flash_only: u32) {
+pub extern "C" fn save() {
     with(|m| {
         if let Some(machine) = &m.machine {
-            m.output = if flash_only != 0 { machine.save_flash() } else { machine.save() };
+            m.output = machine.save();
         }
     })
 }
@@ -213,12 +224,11 @@ pub extern "C" fn save(flash_only: u32) {
 /// # Safety
 /// See `take`.
 #[no_mangle]
-pub unsafe extern "C" fn load(at: *mut u8, length: usize, flash_only: u32) -> u32 {
+pub unsafe extern "C" fn load(at: *mut u8, length: usize) -> u32 {
     let saved = take(at, length);
     with(|m| {
         let Some(machine) = &mut m.machine else { return 0 };
-        let result = if flash_only != 0 { machine.load_flash(&saved) } else { machine.load(&saved) };
-        match result {
+        match machine.load(&saved) {
             Ok(()) => 1,
             Err(e) => {
                 m.output = e.to_string().into_bytes();

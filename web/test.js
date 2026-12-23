@@ -83,8 +83,11 @@ const pixels = page => page.evaluate(() => {
     await page.screenshot({ path: path.join(out, 'answered.png') });
     // The Restart button keeps the flash and starts at the beginning.
     await page.click('#restart');
-    await status('Starting');
-    check((await exact(96e6 * 5)).cycles === 96e6 * 5, 'the phone restarts');
+    await status('The phone is on');
+    const idle = hash(Buffer.from(await pixels(page)));
+    await exact(LATER + 96e6 * 25);
+    check(hash(Buffer.from(await pixels(page))) !== idle, 'the phone restarts');
+    await page.screenshot({ path: path.join(out, 'restarted.png') });
     await page.setViewportSize({ width: 380, height: 800 });
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page fits a phone screen');
     await page.screenshot({ path: path.join(out, 'narrow.png'), fullPage: true });
