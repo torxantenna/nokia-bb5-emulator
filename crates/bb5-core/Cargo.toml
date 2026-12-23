@@ -3,3 +3,6 @@ name = "bb5-core"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[dev-dependencies]
+bb5-fw.workspace = true

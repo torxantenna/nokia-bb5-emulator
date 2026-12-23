@@ -149,7 +149,7 @@ impl Machine {
             if let Some(e) = exception {
                 self.exceptions += 1;
                 // The vector itself faulting means nothing can recover.
-                if at < 0x20 || at >= 0xffff_0000 && at < 0xffff_0020 {
+                if at < 0x20 || (0xffff_0000..0xffff_0020).contains(&at) {
                     return Stop::ExceptionLoop(at);
                 }
                 if self.log_exceptions && e != Exception::Swi {

@@ -43,6 +43,7 @@ pub const MEMORY: u32 = 4 * BLOCKS * 1920;
 /// 48 kHz stereo samples kept for a listener that is not taking them.
 const BACKLOG: usize = 48_000 * 60;
 
+#[derive(Default)]
 pub struct Audio {
     /// The DSP's position in each ring, in bytes, and when it gets there.
     position: [(u32, u64); 4],
@@ -50,11 +51,6 @@ pub struct Audio {
     pub played: Vec<[i16; 2]>,
 }
 
-impl Default for Audio {
-    fn default() -> Audio {
-        Audio { position: [(0, 0); 4], played: vec![] }
-    }
-}
 
 impl Audio {
     /// Answer a request, given without its Phonet header. `base` is where the rings start in `sdram`,

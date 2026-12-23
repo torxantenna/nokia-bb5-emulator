@@ -261,7 +261,7 @@ impl Dsp {
             for (i, w) in cell.into_iter().enumerate() {
                 set_word(ram, at + i * 4, w);
             }
-            set_word(ram, D2M, counters & 0xffff_0000 | (written + 1) % (2 * CELLS));
+            set_word(ram, D2M, counters & 0xffff_0000 | ((written + 1) % (2 * CELLS)));
             self.ringing |= RING_MESSAGE;
         }
     }
