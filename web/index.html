@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Nokia 6555 emulator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div class="phone">
+    <div class="lid">
+      <span class="slot"></span>
+      <canvas id="main" width="240" height="320" aria-label="Main display"></canvas>
+    </div>
+    <div class="hinge"></div>
+    <div class="base"><div id="keys"></div></div>
+  </div>
+  <section>
+    <h1>Nokia 6555</h1>
+    <p id="status" role="status">Loading…</p>
+    <label class="open">Open firmware zip<input id="file" type="file" accept=".zip"></label>
+    <div id="tools" hidden>
+      <button id="save">Save phone</button>
+      <button id="restart">Restart phone</button>
+      <button id="erase">Erase phone</button>
+    </div>
+    <p class="small">The firmware and your phone stay in this browser. Nothing is uploaded. The phone is also saved when you leave the page.</p>
+    <h2>Outer display</h2>
+    <canvas id="outer" width="128" height="160" aria-label="Outer display"></canvas>
+    <h2>Keyboard</h2>
+    <dl>
+      <div><dt>0–9 * #</dt><dd>Digits</dd></div>
+      <div><dt>Arrows, Enter</dt><dd>Navigation, OK</dd></div>
+      <div><dt>Q, E</dt><dd>Left and right soft key</dd></div>
+      <div><dt>S, Esc</dt><dd>Send, end. Hold Esc to switch off or on.</dd></div>
+      <div><dt>Page up, down</dt><dd>Volume</dd></div>
+      <div><dt>F</dt><dd>Open or close the fold</dd></div>
+    </dl>
+    <details><summary>Firmware trace</summary><pre id="trace"></pre></details>
+    <p class="small" id="speed"></p>
+  </section>
+</main>
+<script src="page.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+[package]
+name = "bb5-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bb5-fw.workspace = true
+bb5-core.workspace = true

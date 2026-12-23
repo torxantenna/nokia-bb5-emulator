@@ -15,6 +15,8 @@ pub enum Stop {
     UnknownRom(u32),
     /// The same exception address faulted repeatedly.
     ExceptionLoop(u32),
+    /// The firmware switched the phone off; `power_on` starts it again.
+    PowerOff,
 }
 
 const HISTORY: usize = 64;
@@ -93,11 +95,33 @@ impl Machine {
         self.soc.nor.load(&mut &state::unpack(saved)?[..])
     }
 
+    /// Switch the phone on again. Hold the power key for about a second, as with a new phone.
+    pub fn power_on(&mut self) {
+        self.restart(false);
+    }
+
+    fn restart(&mut self, keep_ram: bool) {
+        self.soc.restart(keep_ram);
+        let instructions = self.cpu.instructions;
+        self.cpu = Cpu::default();
+        self.cpu.pc = NOLO_ENTRY;
+        self.cpu.instructions = instructions;
+        self.returns.clear();
+    }
+
     /// Run for a span of virtual time; an instruction takes one cycle.
     pub fn run(&mut self, cycles: u64) -> Stop {
         let end = self.soc.cycles + cycles;
         while self.soc.cycles < end {
             if self.soc.cycles >= self.soc.next_event {
+                if self.soc.cbus.off {
+                    self.soc.lcd = Default::default();
+                    self.soc.cycles = end;
+                    return Stop::PowerOff;
+                }
+                if self.soc.resetting {
+                    self.restart(true);
+                }
                 self.soc.tick();
             }
             let [irq, fiq] = self.soc.intc.lines;

@@ -80,6 +80,8 @@ pub struct Soc {
     pub pc: u32,
     /// Virtual time in CPU cycles.
     pub cycles: u64,
+    /// The firmware has asked for a reset.
+    pub resetting: bool,
     /// Log each device access when set.
     pub verbose: bool,
 }
@@ -138,8 +140,29 @@ impl Soc {
             unmodelled: BTreeMap::new(),
             pc: 0,
             cycles: 0,
+            resetting: false,
             verbose: false,
         }
+    }
+
+    /// Reset or switch on again: the flash, the clock and what the outside world drives stay. RAM
+    /// survives a reset, and the firmware leaves its reason there.
+    pub fn restart(&mut self, keep_ram: bool) {
+        let old = std::mem::replace(self, Soc::new(Vec::new()));
+        self.cycles = old.cycles;
+        self.nor = old.nor;
+        self.nor.reset();
+        self.cbus = old.cbus.restarted(old.cycles);
+        self.gpio.set_inputs_of(&old.gpio);
+        self.trace = old.trace;
+        self.unmodelled = old.unmodelled;
+        self.verbose = old.verbose;
+        self.dsp.log = old.dsp.log;
+        if keep_ram {
+            self.iram = old.iram;
+            self.sdram = if old.parked_sdram.is_empty() { old.sdram } else { old.parked_sdram };
+        }
+        self.schedule();
     }
 
     fn touch(&mut self, pa: u32) -> &mut Touch {
@@ -278,6 +301,10 @@ impl Soc {
     }
 
     fn schedule(&mut self) {
+        if self.cbus.off || self.resetting {
+            self.next_event = 0;
+            return;
+        }
         self.next_event = self
             .timers
             .iter()
@@ -406,6 +433,11 @@ impl Soc {
             0x2003_2d20 | 0x2003_2d40 | 0x2003_2d80 => {
                 self.registers.insert(pa, v);
             }
+            // Reset request; the firmware writes 2 or 4 and waits for the end.
+            0x2003_2d14 if v & 6 != 0 => {
+                self.resetting = true;
+                self.schedule();
+            }
             // Requests a coherent sample of the sleep counter; ours always is.
             0x2004_0494 => {}
             // DSP reset release, and the doorbells between the two cores.
@@ -477,5 +509,5 @@ impl Bus for Soc {
 
 crate::state::state!(Soc {
     nor, sdram, iram, trace, cbus, intc, gpio, lcd, dma, dsp, i2c, ring, otg, mmc, semaphores, timers, next_event,
-    parked_sdram, registers, pc, cycles
+    parked_sdram, registers, pc, cycles, resetting
 } skip { unmodelled, verbose });

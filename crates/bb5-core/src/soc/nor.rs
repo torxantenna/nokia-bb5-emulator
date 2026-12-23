@@ -53,6 +53,11 @@ impl Nor {
         Nor { bytes, erasing: None, mode: Mode::Array, dirty: Default::default(), unknown: Vec::new() }
     }
 
+    /// Forget commands in progress.
+    pub fn reset(&mut self) {
+        (self.erasing, self.mode) = (None, Mode::Array);
+    }
+
     /// Whether plain reads return the array everywhere.
     #[inline]
     pub fn is_array(&self) -> bool {

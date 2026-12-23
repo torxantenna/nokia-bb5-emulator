@@ -113,6 +113,16 @@ impl Default for Gpio {
 }
 
 impl Gpio {
+    /// Level the outside world drives on a pin.
+    pub fn input(&self, pin: usize) -> bool {
+        self.inputs[pin / 32] >> (pin % 32) & 1 != 0
+    }
+
+    /// Take over keys and external levels from before a reset.
+    pub fn set_inputs_of(&mut self, old: &Gpio) {
+        (self.inputs, self.keys) = (old.inputs, old.keys);
+    }
+
     fn triple(&mut self, offset: u32) -> Option<(&mut u32, u32)> {
         let index = (offset.checked_sub(0xb0)? / 0x10) as usize;
         let bank = match index / 3 {

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bb5-fw", "crates/bb5-core", "crates/bb5-cli"]
+members = ["crates/bb5-fw", "crates/bb5-core", "crates/bb5-cli", "crates/bb5-web"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,13 @@ debug = 1
 lto = "thin"
 codegen-units = 4
 panic = "abort"
+
+# For the browser: nothing but the code.
+[profile.web]
+inherits = "release"
+debug = 0
+strip = true
+codegen-units = 1
 
 [profile.dev]
 opt-level = 1
