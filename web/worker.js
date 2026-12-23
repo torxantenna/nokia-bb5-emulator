@@ -101,7 +101,9 @@ function start(saved) {
   if (!wasm.start(pass(zip), zip.length)) throw Error(text());
   const version = text();
   let note = '';
-  if (saved && !wasm.load(pass(saved), saved.length)) {
+  const loaded = saved ? wasm.load(pass(saved), saved.length) : 0;
+  if (loaded === 2) note = `${text()}.`;
+  if (saved && !loaded) {
     note = `The saved phone was not used: ${text()}.`;
     saved = null;
     wasm.start(pass(zip), zip.length);

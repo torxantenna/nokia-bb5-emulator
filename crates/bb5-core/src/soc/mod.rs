@@ -15,6 +15,7 @@ pub mod timer;
 pub mod ring;
 pub mod otg;
 pub mod mmc;
+pub mod sd;
 pub mod xti;
 
 use crate::cpu::Bus;
@@ -158,6 +159,8 @@ impl Soc {
         self.unmodelled = old.unmodelled;
         self.verbose = old.verbose;
         self.dsp.log = old.dsp.log;
+        self.mmc.verbose = old.mmc.verbose;
+        self.mmc.insert(old.mmc.card);
         if keep_ram {
             self.iram = old.iram;
             self.sdram = if old.parked_sdram.is_empty() { old.sdram } else { old.parked_sdram };
@@ -205,7 +208,33 @@ impl Soc {
             self.cbus.run(self.cycles);
             self.wires();
         }
+        if self.mmc.due().is_some_and(|due| self.cycles >= due) {
+            self.mmc.run(self.cycles);
+            self.card_changed();
+        }
         self.schedule();
+    }
+
+    /// Let DMA and the card meet, and pass the controller's interrupt on.
+    fn card_changed(&mut self) {
+        if let Some((channel, t)) = self.mmc.wants_dma().and_then(|reading| self.dma.start_card(reading)) {
+            self.transfer(channel, t);
+        }
+        self.intc.set_level(mmc::SOURCE, self.mmc.interrupt());
+        self.schedule();
+    }
+
+    /// Give a phone loaded from a saved one the card that was in its slot then. The phone goes on
+    /// using it, as nothing happened from where it stands.
+    pub fn attach_card(&mut self, card: sd::Card) {
+        self.mmc.card = Some(card);
+    }
+
+    /// Put a card in the slot, or take it out.
+    pub fn insert_card(&mut self, card: Option<sd::Card>) -> Option<sd::Card> {
+        let old = self.mmc.insert(card);
+        self.card_changed();
+        old
     }
 
     /// Keep the displays' tearing signals going.
@@ -318,6 +347,7 @@ impl Soc {
             .chain(self.dsp.due)
             .chain(self.cbus.due())
             .chain(self.lcd.due)
+            .chain(self.mmc.due())
             .min()
             .unwrap();
     }
@@ -327,7 +357,14 @@ impl Soc {
         match pa {
             0x2002_2200..=0x2002_22ff => self.lcd.read(pa & 0xff),
             0x2003_1c00..=0x2003_1dff => self.gpio.read(pa & 0x1ff),
-            0x2003_2700..=0x2003_277f => self.mmc.read(pa - 0x2003_2700),
+            0x2003_2700..=0x2003_277f => {
+                let v = self.mmc.read(pa - mmc::BASE, self.cycles);
+                if pa == mmc::PORT {
+                    self.intc.set_level(mmc::SOURCE, self.mmc.interrupt());
+                    self.schedule();
+                }
+                v
+            }
             0x2003_6700..=0x2003_673f => self.otg.read(pa - 0x2003_6700),
             0x2004_2400..=0x2004_27ff => self.ring.read(pa - 0x2004_2400),
             0x2003_2200..=0x2003_22ff => self.i2c.read(pa & 0xff),
@@ -355,7 +392,11 @@ impl Soc {
                 self.wires();
                 done
             }
-            0x2003_2700..=0x2003_277f => self.mmc.write(pa - 0x2003_2700, v),
+            0x2003_2700..=0x2003_277f => {
+                let done = self.mmc.write(pa - mmc::BASE, v, self.cycles);
+                self.card_changed();
+                done
+            }
             0x2003_6700..=0x2003_673f => self.otg.write(pa - 0x2003_6700, v),
             0x2004_2400..=0x2004_27ff => self.ring.write(pa - 0x2004_2400, v),
             0x2003_2200..=0x2003_22ff => {
@@ -371,6 +412,7 @@ impl Soc {
                     }
                     self.transfer(channel, t);
                 }
+                self.card_changed();
                 known
             }
             0x2004_0100..=0x2004_01ff => {

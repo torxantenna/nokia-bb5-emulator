@@ -1,5 +1,7 @@
 //! General DMA channels at 0x20040780 + 0x480 + 0x400 * n; channel n uses interrupt n.
 
+use super::mmc;
+
 pub const CHANNELS: usize = 6;
 
 #[derive(Default, Clone, Copy)]
@@ -8,6 +10,8 @@ pub struct Channel {
     regs: [u32; 16],
     /// Cycle at which the running transfer completes.
     pub done: Option<u64>,
+    /// Started, but the card is not ready for it.
+    waiting: bool,
 }
 
 const START: usize = 0x08 / 4;
@@ -18,7 +22,7 @@ const SOURCE_BITS: usize = 0x1c / 4;
 const TARGET: usize = 0x20 / 4;
 const TARGET_STEP: usize = 0x24 / 4;
 const TARGET_BITS: usize = 0x28 / 4;
-/// Target units to move, less one.
+/// Units to move, less one: units of the device, whose address stays the same.
 const LAST: usize = 0x2c / 4;
 
 /// A transfer the bus has to carry out.
@@ -59,21 +63,22 @@ impl Dma {
             return (true, None);
         }
         if v == 0 {
-            channel.done = None;
+            (channel.done, channel.waiting) = (None, false);
             return (true, None);
         }
-        let g = &channel.regs;
-        let target_bytes = (g[TARGET_BITS] / 8).clamp(1, 4);
-        let t = Transfer {
-            source: g[SOURCE],
-            source_step: g[SOURCE_STEP],
-            source_bytes: (g[SOURCE_BITS] / 8).clamp(1, 4),
-            target: g[TARGET],
-            target_step: g[TARGET_STEP],
-            target_bytes,
-            bytes: (g[LAST] + 1) * target_bytes,
-        };
-        (true, Some((c, t)))
+        if channel.regs[SOURCE] == mmc::PORT || channel.regs[TARGET] == mmc::PORT {
+            channel.waiting = true;
+            return (true, None);
+        }
+        (true, Some((c, channel.transfer())))
+    }
+
+    /// Start the transfer that has been waiting for the card.
+    pub fn start_card(&mut self, reading: bool) -> Option<(usize, Transfer)> {
+        let end = if reading { SOURCE } else { TARGET };
+        let c = self.channels.iter().position(|c| c.waiting && c.regs[end] == mmc::PORT)?;
+        self.channels[c].waiting = false;
+        Some((c, self.channels[c].transfer()))
     }
 
     /// Finish a due transfer; true if there was one.
@@ -88,5 +93,43 @@ impl Dma {
     }
 }
 
-crate::state::state!(Channel { regs, done });
+impl Channel {
+    fn transfer(&self) -> Transfer {
+        let g = &self.regs;
+        let target_bytes = (g[TARGET_BITS] / 8).clamp(1, 4);
+        let source_bytes = (g[SOURCE_BITS] / 8).clamp(1, 4);
+        let unit = if g[SOURCE_STEP] == 0 { source_bytes } else { target_bytes };
+        Transfer {
+            source: g[SOURCE],
+            source_step: g[SOURCE_STEP],
+            source_bytes,
+            target: g[TARGET],
+            target_step: g[TARGET_STEP],
+            target_bytes,
+            bytes: (g[LAST] + 1) * unit,
+        }
+    }
+}
+
+crate::state::state!(Channel { regs, done, waiting });
 crate::state::state!(Dma { channels });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_units_of_the_device() {
+        // One block from the card, as the firmware asks for it: 256 halfwords into words.
+        let mut dma = Dma::default();
+        let mut set = |reg: usize, v| dma.write(0x480 + reg as u32 * 4, v);
+        for (reg, v) in [(SOURCE, mmc::PORT), (SOURCE_BITS, 16), (SOURCE_STEP, 0), (TARGET, 0x1000_0000), (TARGET_BITS, 32), (TARGET_STEP, 4), (LAST, 255)] {
+            set(reg, v);
+        }
+        assert!(set(START, 2).1.is_none(), "waits for the card");
+        assert!(dma.start_card(false).is_none());
+        let (channel, t) = dma.start_card(true).unwrap();
+        assert_eq!((channel, t.bytes, t.source_bytes, t.target_bytes), (0, 512, 2, 4));
+        assert!(dma.start_card(true).is_none());
+    }
+}

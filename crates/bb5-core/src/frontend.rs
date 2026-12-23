@@ -1,6 +1,7 @@
 //! What the browser and desktop front ends have in common.
 
 use crate::soc::timer::CPU_HZ;
+use crate::state::Error;
 use crate::{Machine, Stop};
 use std::collections::VecDeque;
 
@@ -78,6 +79,23 @@ impl Speaker {
         std::array::from_fn(|i| self.last[i] + (next[i] - self.last[i]) * self.between)
     }
 }
+
+/// Give a phone fresh from `Machine::new` what `Machine::save` stored. True if it goes on where it
+/// was; a phone saved by an earlier version of the emulator keeps what is in its flash and is
+/// switched on again. After an error the machine is no longer usable.
+pub fn resume(m: &mut Machine, saved: &[u8]) -> Result<bool, Error> {
+    match m.load(saved) {
+        Err(Error::Format) => {
+            m.load_flash(saved)?;
+            switch_on(m);
+            Ok(false)
+        }
+        other => other.map(|()| true),
+    }
+}
+
+/// What to tell the user when `resume` returns false.
+pub const RESTARTED: &str = "The phone was saved by an earlier version of the emulator: its settings and data are kept, and it starts again";
 
 /// Switch on a phone that has just been put together, holding the power key for its first second.
 pub fn switch_on(m: &mut Machine) -> Stop {

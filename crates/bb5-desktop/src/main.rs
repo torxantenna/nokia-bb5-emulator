@@ -16,7 +16,7 @@ mod sound {
 }
 
 use bb5_core::controls::{Key, CONTROLS};
-use bb5_core::frontend::{describe, switch_on, Pace};
+use bb5_core::frontend::{describe, resume, switch_on, Pace, RESTARTED};
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use picture::{Picture, HEIGHT, WIDTH};
@@ -81,8 +81,13 @@ impl Phone {
         let saved = std::fs::read(firmware.with_extension("phone")).ok().filter(|_| !new);
         let mut continued = false;
         if let Some(saved) = saved {
-            match machine.load(&saved) {
-                Ok(()) => continued = true,
+            match resume(&mut machine, &saved) {
+                Ok(was_running) => {
+                    continued = true;
+                    if !was_running {
+                        note = RESTARTED.into();
+                    }
+                }
                 Err(e) => {
                     // Keep what could not be read; closing the window would replace it.
                     let aside = firmware.with_extension("unreadable.phone");

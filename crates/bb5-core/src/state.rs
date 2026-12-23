@@ -172,7 +172,9 @@ pub fn hash(mut h: u64, bytes: &[u8]) -> u64 {
 pub const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Raise when the saved fields change.
-const MAGIC: &[u8; 8] = b"BB5STA03";
+const MAGIC: &[u8; 8] = b"BB5STA04";
+/// Earlier formats, of which `unpack_flash` still reads the beginning.
+const EARLIER: [&[u8; 8]; 1] = [b"BB5STA03"];
 const PAGE: usize = 256;
 
 /// Wrap saved fields for storage. Empty pages, most of the RAM, take a byte.
@@ -191,7 +193,17 @@ pub fn pack(plain: &[u8]) -> Vec<u8> {
 }
 
 pub fn unpack(packed: &[u8]) -> Result<Vec<u8>, Error> {
-    let mut from = packed.strip_prefix(MAGIC).ok_or(Error::Format)?;
+    unpack_after(packed.strip_prefix(MAGIC).ok_or(Error::Format)?)
+}
+
+/// As `unpack`, but also for files from earlier versions. All begin with the flash, whose own format
+/// has not changed; nothing after it may be read.
+pub fn unpack_flash(packed: &[u8]) -> Result<Vec<u8>, Error> {
+    let known = || std::iter::once(MAGIC).chain(EARLIER);
+    unpack_after(known().find_map(|m| packed.strip_prefix(m)).ok_or(Error::Format)?)
+}
+
+fn unpack_after(mut from: &[u8]) -> Result<Vec<u8>, Error> {
     let sum: u64 = read(&mut from)?;
     let size: usize = read(&mut from)?;
     let mut plain = Vec::new();
@@ -224,5 +236,9 @@ mod tests {
         assert_eq!(unpack(&bad), Err(Error::Damaged));
         assert_eq!(unpack(&packed[..packed.len() - 1]), Err(Error::Damaged));
         assert_eq!(unpack(b"something else"), Err(Error::Format));
+        let mut earlier = packed.clone();
+        earlier[..8].copy_from_slice(EARLIER[0]);
+        assert_eq!(unpack(&earlier), Err(Error::Format));
+        assert_eq!(unpack_flash(&earlier).unwrap(), plain);
     }
 }
