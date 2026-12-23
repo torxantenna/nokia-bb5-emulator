@@ -1,4 +1,4 @@
-use crate::cpu::{Cpu, Exception};
+use crate::cpu::{Bus, Cpu, Exception};
 use crate::hle::{Hle, ROM_ENTRY};
 use crate::soc::Soc;
 
@@ -25,6 +25,8 @@ pub struct Machine {
     pub breakpoints: Vec<u32>,
     /// Functions whose calls and results go to standard error.
     pub calls: Vec<u32>,
+    /// Physical RAM words whose changes go to standard error, with their last value.
+    pub watches: Vec<(u32, u32)>,
     /// Pending returns: return address, stack pointer, function.
     returns: Vec<(u32, u32, u32)>,
     /// Ring of recent branch targets.
@@ -48,6 +50,7 @@ impl Machine {
             hle: Hle::default(),
             breakpoints: Vec::new(),
             calls: Vec::new(),
+            watches: Vec::new(),
             returns: Vec::new(),
             history: [(0, 0); HISTORY],
             history_at: 0,
@@ -101,6 +104,14 @@ impl Machine {
                 self.history_at += 1;
                 if next == at && !self.cpu.irq_enabled() {
                     return Stop::Hang(at);
+                }
+            }
+            for (address, last) in &mut self.watches {
+                let v = self.soc.fetch32(*address);
+                if v != *last {
+                    let seconds = self.soc.cycles as f64 / crate::soc::timer::CPU_HZ as f64;
+                    eprintln!("  {seconds:8.3} s [{address:08x}] {last:08x} -> {v:08x} at {at:08x}, lr {:08x}", self.cpu.r[14]);
+                    *last = v;
                 }
             }
             if !self.calls.is_empty() {

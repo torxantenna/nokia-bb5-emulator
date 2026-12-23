@@ -8,7 +8,7 @@ const USAGE: &str = "usage: bb5 info ZIP
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
-                   [--calls ADDR,...] [--until-color RRGGBB]
+                   [--calls ADDR,...] [--watch PHYSICAL,...] [--until-color RRGGBB]
 ADDR is hexadecimal. --io logs every device access.";
 
 fn main() -> ExitCode {
@@ -46,6 +46,7 @@ fn run() -> Result<(), String> {
     }
     let (mut version, mut count, mut breaks, mut dumps) = (None, 50_000_000u64, vec![], vec![]);
     let (mut quiet, mut io, mut exceptions, mut report) = (false, false, false, false);
+    let mut watches = vec![];
     let (mut calls, mut until) = (vec![], None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     while let Some(a) = args.next() {
@@ -62,6 +63,11 @@ fn run() -> Result<(), String> {
             "--calls" => {
                 for a in value()?.split(',') {
                     calls.push(hex(a)?);
+                }
+            }
+            "--watch" => {
+                for a in value()?.split(',') {
+                    watches.push((hex(a)?, 0));
                 }
             }
             "--until-color" => until = Some(hex(&value()?)?),
@@ -86,6 +92,7 @@ fn run() -> Result<(), String> {
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     m.calls = calls;
+    m.watches = watches;
 
     let start = std::time::Instant::now();
     // In slices, so that polling an unmodelled register can end the run early.
