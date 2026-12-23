@@ -60,20 +60,33 @@ function speed() {
   if (lines) postMessage({ type: 'trace', lines });
 }
 
+// Timers wait for at least 4 ms, which a phone that is behind cannot spare.
+const { port1, port2 } = new MessageChannel();
+let turn = 0;
+port1.onmessage = ({ data }) => data === turn && step();
+
 let state = 0;
 function step() {
+  const began = performance.now();
   const now = wasm.run(12);
   if (now !== state) postMessage({ type: 'state', state: now, message: now ? text() : '' });
   state = now;
   pictures();
   speed();
   // A crashed phone stays as it is. One that is off waits for its key.
-  if (running && state !== 2) timer = setTimeout(step, state === 1 ? 50 : 0);
+  if (!running || state === 2) return;
+  if (performance.now() - began > 11) port2.postMessage(++turn);
+  else timer = setTimeout(step, state === 1 ? 50 : 1);
 }
 
-/// Put a phone together, and continue from a saved one or switch it on.
-function start(saved) {
+function stop() {
   clearTimeout(timer);
+  turn++;
+}
+
+// Put a phone together, and continue from a saved one or switch it on.
+function start(saved) {
+  stop();
   running = false;
   if (!wasm.start(pass(zip), zip.length)) throw Error(text());
   const version = text();
@@ -109,7 +122,7 @@ const actions = {
   },
   restart() {
     if (!wasm.cycles()) return;
-    clearTimeout(timer);
+    stop();
     wasm.restart();
     actions.resume();
   },
@@ -119,7 +132,7 @@ const actions = {
   },
   // For the test: run to an exact time, so that the result can be compared with a native run.
   exact({ cycles }) {
-    clearTimeout(timer);
+    stop();
     running = false;
     const began = performance.now();
     while (wasm.cycles() < cycles) wasm.run_exactly(Math.min(cycles - wasm.cycles(), 96e6));
@@ -128,7 +141,7 @@ const actions = {
     postMessage({ type: 'exact', cycles: wasm.cycles(), instructions: wasm.instructions(), ms: performance.now() - began });
   },
   resume() {
-    clearTimeout(timer);
+    stop();
     running = true;
     // Unlike any real state, so that the page hears of it.
     state = -1;
