@@ -72,18 +72,17 @@ function step() {
 }
 
 /// Put a phone together, and continue from a saved one or switch it on.
-function start(saved, flash) {
+function start(saved) {
   clearTimeout(timer);
   running = false;
   if (!wasm.start(pass(zip), zip.length)) throw Error(text());
   const version = text();
   let note = '';
-  if (saved && !wasm.load(pass(saved), saved.length, 0)) {
+  if (saved && !wasm.load(pass(saved), saved.length)) {
     note = `The saved phone was not used: ${text()}.`;
     saved = null;
     wasm.start(pass(zip), zip.length);
   }
-  if (flash && !wasm.load(pass(flash), flash.length, 1)) throw Error(text());
   if (!saved) wasm.switch_on();
   seen.fill(-1);
   last.time = 0;
@@ -104,13 +103,15 @@ const actions = {
   async save({ quiet }) {
     // Going back to a crashed phone would be no use.
     if (!running || state === 2) return;
-    wasm.save(0);
+    wasm.save();
     await put('phone', output().slice());
     if (!quiet) postMessage({ type: 'note', message: 'Saved. The phone will continue from here next time.' });
   },
   restart() {
-    wasm.save(1);
-    start(null, output().slice());
+    if (!wasm.cycles()) return;
+    clearTimeout(timer);
+    wasm.restart();
+    actions.resume();
   },
   async erase() {
     await remove('phone');
@@ -127,7 +128,10 @@ const actions = {
     postMessage({ type: 'exact', cycles: wasm.cycles(), instructions: wasm.instructions(), ms: performance.now() - began });
   },
   resume() {
+    clearTimeout(timer);
     running = true;
+    // Unlike any real state, so that the page hears of it.
+    state = -1;
     last.time = 0;
     step();
   },

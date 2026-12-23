@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bb5-fw", "crates/bb5-core", "crates/bb5-cli", "crates/bb5-web"]
+members = ["crates/bb5-fw", "crates/bb5-core", "crates/bb5-cli", "crates/bb5-web", "crates/bb5-desktop"]
 
 [workspace.package]
 version = "0.1.0"
