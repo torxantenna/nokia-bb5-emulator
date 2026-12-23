@@ -24,3 +24,5 @@ impl Otg {
         true
     }
 }
+
+crate::state::state!(Otg { regs });

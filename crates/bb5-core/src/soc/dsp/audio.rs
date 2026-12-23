@@ -118,6 +118,8 @@ impl Audio {
     }
 }
 
+crate::state::state!(Audio { position } skip { played });
+
 #[cfg(test)]
 mod tests {
     use super::*;

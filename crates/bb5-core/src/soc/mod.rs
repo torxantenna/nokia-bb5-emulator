@@ -474,3 +474,8 @@ impl Bus for Soc {
         }
     }
 }
+
+crate::state::state!(Soc {
+    nor, sdram, iram, trace, cbus, intc, gpio, lcd, dma, dsp, i2c, ring, otg, mmc, semaphores, timers, next_event,
+    parked_sdram, registers, pc, cycles
+} skip { unmodelled, verbose });

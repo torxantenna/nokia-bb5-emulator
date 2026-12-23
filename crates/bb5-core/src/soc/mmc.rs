@@ -40,3 +40,5 @@ impl Mmc {
         self.regs[STAT as usize / 4] & self.regs[0x14 / 4] != 0
     }
 }
+
+crate::state::state!(Mmc { regs } skip { commands });

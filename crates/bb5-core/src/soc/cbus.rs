@@ -162,6 +162,8 @@ impl Cbus {
     }
 }
 
+crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, sim_loaded } skip { touched });
+
 #[cfg(test)]
 mod tests {
     use super::*;

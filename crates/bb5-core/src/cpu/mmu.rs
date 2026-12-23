@@ -1,6 +1,7 @@
 //! CP15 state and address translation. The TLB works in 1 KB steps so subpage permissions and tiny
 //! pages need no special cases.
 
+use crate::state::{Error, State};
 use super::{Bus, Exception, Mem};
 
 const ENTRIES: usize = 4096;
@@ -235,5 +236,27 @@ impl Mmu {
             _ => return None,
         }
         Some(false)
+    }
+}
+
+// Cached translations are not saved; `flush` drops the ones there are.
+impl State for Mmu {
+    fn save(&self, out: &mut Vec<u8>) {
+        let Mmu { control, table, domains, data_status, prefetch_status, fault_address, process, context, .. } = self;
+        [*control, *table, *domains, *data_status, *prefetch_status, *fault_address, *process, *context].save(out);
+        self.lockdown.save(out);
+        self.tcm.save(out);
+        self.prefetched.save(out);
+    }
+    fn load(&mut self, from: &mut &[u8]) -> Result<(), Error> {
+        let Mmu { control, table, domains, data_status, prefetch_status, fault_address, process, context, .. } = self;
+        for r in [control, table, domains, data_status, prefetch_status, fault_address, process, context] {
+            r.load(from)?;
+        }
+        self.lockdown.load(from)?;
+        self.tcm.load(from)?;
+        self.prefetched.load(from)?;
+        self.flush();
+        Ok(())
     }
 }

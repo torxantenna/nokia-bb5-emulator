@@ -231,6 +231,9 @@ impl Gpio {
     }
 }
 
+crate::state::state!(Interrupts { enabled, latched, level, low, seen });
+crate::state::state!(Gpio { output, direction, pull, inputs, interrupts, keys });
+
 #[cfg(test)]
 mod tests {
     use super::*;

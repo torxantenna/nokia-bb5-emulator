@@ -125,6 +125,8 @@ impl Intc {
     }
 }
 
+crate::state::state!(Intc { pending, level, enabled, config, selected, gate, lines } skip { taken });
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -298,6 +298,12 @@ impl Lcd {
     }
 }
 
+crate::state::state!(Panel {
+    pixels, changes, sleeping, on, self_test, tearing, partial, idle, inverted, address_mode, pixel_format, window,
+    cursor, id, command, params
+} skip { width, height, margin, unknown });
+crate::state::state!(Lcd { panels, selected, left, data, due, blanking, replies });
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -87,3 +87,6 @@ impl Dma {
         due
     }
 }
+
+crate::state::state!(Channel { regs, done });
+crate::state::state!(Dma { channels });

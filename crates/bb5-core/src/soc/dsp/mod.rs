@@ -5,6 +5,7 @@
 //! messages through two rings of 16 cells. Field meanings come from the firmware's own MDI crash dump
 //! ("Cntrs: M2D W/R %d / %d, D2M W/R %d / %d") and its mailbox code.
 
+use crate::state::{read, Error, State};
 mod audio;
 
 use std::collections::VecDeque;
@@ -253,3 +254,16 @@ impl Dsp {
         }
     }
 }
+
+impl State for Link {
+    fn save(&self, out: &mut Vec<u8>) {
+        out.push(*self as u8);
+    }
+    fn load(&mut self, from: &mut &[u8]) -> Result<(), Error> {
+        use Link::*;
+        let all = [Reset, Starting, Greeted, Configuring, Up];
+        *self = *all.get(read::<u8>(from)? as usize).ok_or(Error::Damaged)?;
+        Ok(())
+    }
+}
+crate::state::state!(Dsp { link, due, ringing, pool, outgoing, later, next_buffer, audio } skip { log });

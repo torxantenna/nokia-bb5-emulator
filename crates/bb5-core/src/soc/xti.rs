@@ -112,6 +112,8 @@ fn expand(format: &str, mut args: &[u8], string: impl Fn(&[u8]) -> (String, usiz
     out
 }
 
+crate::state::state!(Xti { open } skip { messages, echo });
+
 #[cfg(test)]
 mod tests {
     use super::*;
