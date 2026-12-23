@@ -1,0 +1,94 @@
+use crate::cpu::{Cpu, Exception};
+use crate::hle::Hle;
+use crate::soc::Soc;
+
+/// Why `run` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// The instruction budget ran out.
+    Budget,
+    Breakpoint(u32),
+    /// A branch-to-self with interrupts masked: the firmware gave up.
+    Hang(u32),
+    /// A jump into boot ROM code we know nothing about.
+    UnknownRom(u32),
+    /// The same exception address faulted repeatedly.
+    ExceptionLoop(u32),
+}
+
+const HISTORY: usize = 64;
+
+pub struct Machine {
+    pub cpu: Cpu,
+    pub soc: Soc,
+    pub hle: Hle,
+    pub breakpoints: Vec<u32>,
+    /// Ring of recent branch targets.
+    history: [(u32, u32); HISTORY],
+    history_at: usize,
+    pub exceptions: u64,
+    pub log_exceptions: bool,
+}
+
+/// NOLO's first instruction. The boot ROM would normally find it through the flash tables.
+pub const NOLO_ENTRY: u32 = 0x4_0700;
+
+impl Machine {
+    /// A powered-on phone, at the point where the boot ROM hands over to NOLO.
+    pub fn new(flash: Vec<u8>) -> Self {
+        let mut cpu = Cpu::default();
+        cpu.pc = NOLO_ENTRY;
+        Machine {
+            cpu,
+            soc: Soc::new(flash),
+            hle: Hle::default(),
+            breakpoints: Vec::new(),
+            history: [(0, 0); HISTORY],
+            history_at: 0,
+            exceptions: 0,
+            log_exceptions: false,
+        }
+    }
+
+    pub fn run(&mut self, instructions: u64) -> Stop {
+        let end = self.cpu.instructions + instructions;
+        while self.cpu.instructions < end {
+            let at = self.cpu.pc;
+            if at >= 0xffff_0000 && !self.cpu.mmu.enabled() && !self.hle.rom_call(&mut self.cpu) {
+                return Stop::UnknownRom(at);
+            }
+            let at = self.cpu.pc;
+            self.soc.pc = at;
+            let exception = self.cpu.step(&mut self.soc);
+            self.soc.cycles += 1;
+            if let Some(e) = exception {
+                self.exceptions += 1;
+                // The vector itself faulting means nothing can recover.
+                if at < 0x20 || at >= 0xffff_0000 && at < 0xffff_0020 {
+                    return Stop::ExceptionLoop(at);
+                }
+                if self.log_exceptions && e != Exception::Swi && self.exceptions < 200 {
+                    eprintln!("  {at:08x}: {e:x?} lr={:08x}", self.cpu.r[14]);
+                }
+            }
+            let next = self.cpu.pc;
+            if next.wrapping_sub(at) > 4 {
+                self.history[self.history_at % HISTORY] = (at, next);
+                self.history_at += 1;
+                if next == at && !self.cpu.irq_enabled() {
+                    return Stop::Hang(at);
+                }
+            }
+            if !self.breakpoints.is_empty() && self.breakpoints.contains(&next) {
+                return Stop::Breakpoint(next);
+            }
+        }
+        Stop::Budget
+    }
+
+    /// Recent taken branches, oldest first.
+    pub fn branches(&self) -> Vec<(u32, u32)> {
+        let from = self.history_at.saturating_sub(HISTORY);
+        (from..self.history_at).map(|i| self.history[i % HISTORY]).collect()
+    }
+}

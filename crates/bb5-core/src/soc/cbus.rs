@@ -1,0 +1,68 @@
+//! CBUS controller (0x2003_0700) with the AVILMA and BETTY power-management chips behind it.
+
+const AVILMA: usize = 1;
+const BETTY: usize = 2;
+
+#[derive(Clone)]
+pub struct Cbus {
+    data: u32,
+    registers: [u32; 0x40],
+    /// Chip registers, indexed by slave address and register number.
+    pub chip: [[u16; 32]; 8],
+    /// Registers the firmware reads that have no defined meaning yet.
+    pub touched: std::collections::BTreeMap<(u8, u8), [u32; 2]>,
+}
+
+impl Default for Cbus {
+    fn default() -> Self {
+        let mut chip = [[0; 32]; 8];
+        // AVILMA 1.05: the high nibble's top bit marks Vilma.
+        chip[AVILMA][0] = 0x0295;
+        // BETTY 2.1.
+        chip[BETTY][0] = 0x0b21;
+        Cbus { data: 0, registers: [0; 0x40], chip, touched: Default::default() }
+    }
+}
+
+impl Cbus {
+    pub fn read(&mut self, at: u32) -> u32 {
+        match at {
+            // Transfers finish at once, so the bus is never busy.
+            0x08 => 0,
+            0x20 => self.data,
+            _ => self.registers[at as usize / 4],
+        }
+    }
+
+    pub fn write(&mut self, at: u32, v: u32) {
+        self.registers[at as usize / 4] = v;
+        // Command: slave address (3 bits), read flag, register (5 bits).
+        let (slave, reg) = ((v >> 6 & 7) as usize, (v & 31) as usize);
+        match at {
+            0x18 => {
+                self.touched.entry((slave as u8, reg as u8)).or_default()[0] += 1;
+                self.data = self.chip_read(slave, reg) as u32;
+            }
+            0x1c => {
+                self.touched.entry((slave as u8, reg as u8)).or_default()[1] += 1;
+                let value = self.data as u16;
+                self.chip_write(slave, reg, value);
+            }
+            0x20 => self.data = v,
+            _ => {}
+        }
+    }
+
+    fn chip_read(&mut self, slave: usize, reg: usize) -> u16 {
+        self.chip[slave][reg]
+    }
+
+    fn chip_write(&mut self, slave: usize, reg: usize, v: u16) {
+        match (slave, reg) {
+            (AVILMA | BETTY, 0) => {}
+            // Interrupt status: writing a one acknowledges it.
+            (AVILMA | BETTY, 1) => self.chip[slave][1] &= !v,
+            _ => self.chip[slave][reg] = v,
+        }
+    }
+}

@@ -7,3 +7,7 @@ publish.workspace = true
 [dependencies]
 bb5-fw.workspace = true
 bb5-core.workspace = true
+
+[[bin]]
+name = "bb5"
+path = "src/main.rs"
