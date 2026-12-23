@@ -1,0 +1,100 @@
+// Boots the firmware in Chromium and compares the result with a native run to the same cycle.
+// BB5_FIRMWARE=firmware.zip node web/test.js [folder for screenshots]
+// Needs web/pkg/bb5.wasm, target/release/bb5 and Playwright.
+const { chromium } = require('playwright');
+const { execFileSync } = require('child_process');
+const { createHash } = require('crypto');
+const fs = require('fs'), http = require('http'), os = require('os'), path = require('path');
+
+const zip = process.env.BB5_FIRMWARE;
+if (!zip) {
+  console.log('SKIPPED: set BB5_FIRMWARE to a firmware zip to run this test.');
+  process.exit(0);
+}
+const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'bb5-'));
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const check = (ok, what) => {
+  console.log(`${ok ? 'ok    ' : 'FAILED'} ${what}`);
+  if (!ok) process.exitCode = 1;
+};
+const SECONDS = 19;
+const CYCLES = SECONDS * 96e6;
+
+const server = http.createServer((request, response) => {
+  const name = path.normalize(new URL(request.url, 'http://x').pathname).replace(/\/$/, '/index.html');
+  fs.readFile(path.join(__dirname, name), (error, bytes) => {
+    response.writeHead(error ? 404 : 200, { 'content-type': types[path.extname(name)] || 'text/plain' });
+    response.end(bytes);
+  });
+});
+
+const pixels = page => page.evaluate(() => {
+  const { data } = document.getElementById('main').getContext('2d').getImageData(0, 0, 240, 320);
+  return Array.from(data).filter((_, i) => i % 4 < 3);
+});
+
+(async () => {
+  const native = execFileSync(path.join(__dirname, '../target/release/bb5'),
+    ['run', zip, '--quiet', '--count', String(CYCLES), '--screens', path.join(out, 'native')],
+    { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
+  const instructions = +native.match(/after (\d+) instructions/)[1];
+  const expected = fs.readFileSync(path.join(out, 'native-main.ppm')).subarray(-240 * 320 * 3);
+
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 860 }, deviceScaleFactor: 2 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Open a zip'));
+    await page.screenshot({ path: path.join(out, 'empty.png') });
+    await page.setInputFiles('#file', zip);
+    await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Firmware'));
+    const exact = async cycles => {
+      await page.evaluate(cycles => { window.exact = null; send('exact', { cycles }); }, cycles);
+      await page.waitForFunction(() => window.exact, null, { timeout: 600000 });
+      return page.evaluate(() => window.exact);
+    };
+    const result = await exact(CYCLES);
+    console.log(`       ${Math.round(result.instructions / result.ms / 1000)} million instructions a second`);
+    check(result.cycles === CYCLES && result.instructions === instructions, `the same instructions as native after ${SECONDS} s (${result.instructions}, ${instructions})`);
+    check(hash(Buffer.from(await pixels(page))) === hash(expected), 'the same picture as native');
+    await page.screenshot({ path: path.join(out, 'boot.png') });
+    // A saved phone continues after a reload, from the same picture.
+    const status = text => page.waitForFunction(t => document.getElementById('status').textContent.includes(t), text, { timeout: 60000 });
+    await page.evaluate(() => send('resume'));
+    await page.click('#save');
+    await status('Saved');
+    await page.reload();
+    await status('Continued');
+    // It ran on for a moment before it was saved, by at most a few seconds.
+    const LATER = CYCLES + 5 * 96e6;
+    const again = await exact(LATER);
+    check(again.cycles === LATER && again.instructions > instructions, 'a saved phone continues after a reload');
+    // "Start up phone without Smart Chip?" goes away when OK is pressed.
+    const question = hash(Buffer.from(await pixels(page)));
+    await page.keyboard.down('Enter');
+    await exact(LATER + 96e6 * 0.1);
+    await page.keyboard.up('Enter');
+    await exact(LATER + 96e6 * 3);
+    check(hash(Buffer.from(await pixels(page))) !== question, 'the OK key answers the first question');
+    await page.screenshot({ path: path.join(out, 'answered.png') });
+    // The Restart button keeps the flash and starts at the beginning.
+    await page.click('#restart');
+    await status('Starting');
+    check((await exact(96e6 * 5)).cycles === 96e6 * 5, 'the phone restarts');
+    await page.setViewportSize({ width: 380, height: 800 });
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page fits a phone screen');
+    await page.screenshot({ path: path.join(out, 'narrow.png'), fullPage: true });
+    check(errors.length === 0, `no script errors ${errors.join()}`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  console.log(`Screenshots are in ${out}`);
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,5 +1,6 @@
 //! Headless runner: boots the firmware, prints its trace output and reports what is unmodelled.
 
+use bb5_core::controls::Key;
 use bb5_core::soc::lcd::Panel;
 use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
@@ -7,15 +8,16 @@ use bb5_fw::Package;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: bb5 info ZIP
+       bb5 --keys
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
                    [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
-                   [--key NUMBER@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
+                   [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
---power says how long the power key is held from the start (1 second); --key taps a keypad key (for 0.1 s).
+--power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 --save writes the whole phone at the end of the run and --load continues from it; --count still counts
 from the start of the phone, not of the run. --shots writes the main display at a given time.
 --profile samples the call chain every millisecond, from --after on, and counts the functions in it.
@@ -34,7 +36,7 @@ fn main() -> ExitCode {
 /// Something done to the phone from outside.
 enum Input {
     Pin(usize, bool),
-    Key(usize, bool),
+    Key(Key, bool),
     Power(bool),
     /// Write the main display to a file.
     Shot(String),
@@ -73,7 +75,13 @@ fn hex(s: &str) -> Result<u32, String> {
 }
 
 fn run() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "--keys") {
+        for control in bb5_core::controls::CONTROLS {
+            println!("{}", control.name);
+        }
+        return Ok(());
+    }
     let (Some(command), Some(path)) = (args.next(), args.next()) else {
         return Err(USAGE.into());
     };
@@ -135,7 +143,7 @@ fn run() -> Result<(), String> {
             "--key" => {
                 let v = value()?;
                 let (key, at) = v.split_once('@').ok_or("--key NUMBER@SECONDS")?;
-                let key = key.parse().ok().filter(|&k| k < bb5_core::soc::KEYS).ok_or("bad key")?;
+                let key = Key::parse(key).ok_or(format!("no key {key}"))?;
                 let (at, held) = at.split_once(':').unwrap_or((at, "0.1"));
                 let (at, held) = (cycles(at)?, cycles(held)?);
                 inputs.push((at, Input::Key(key, true)));
@@ -190,13 +198,15 @@ fn run() -> Result<(), String> {
         while let Some((_, input)) = inputs.next_if(|i| i.0 <= m.soc.cycles) {
             match input {
                 Input::Pin(pin, level) => m.soc.set_pin(pin, level),
-                Input::Key(key, down) => m.soc.set_key(key, down),
+                Input::Key(key, down) => key.set(&mut m, down),
                 Input::Log(calls) => {
                     m.calls = calls;
                     m.soc.verbose = io;
                 }
                 Input::Shot(path) => write_ppm(&path, &m.soc.lcd.panels[0])?,
-                Input::Power(down) => m.soc.set_power_key(down),
+                Input::Power(down) => {
+                    Key::Power.set(&mut m, down);
+                }
             }
         }
         let to_input = inputs.peek().map_or(u64::MAX, |i| i.0 - m.soc.cycles);
@@ -223,7 +233,8 @@ fn run() -> Result<(), String> {
             println!("polling unmodelled register {a:08x}");
         }
         let drawn = m.soc.lcd.panels[0].changes != changes && until.is_some_and(|c| m.soc.lcd.panels[0].pixels.contains(&c));
-        if drawn || stop != Stop::Budget || left == 0 || polled.is_some() {
+        let on = stop == Stop::Budget || stop == Stop::PowerOff && inputs.peek().is_some();
+        if drawn || !on || left == 0 || polled.is_some() {
             break stop;
         }
     };

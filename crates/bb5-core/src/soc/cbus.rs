@@ -25,6 +25,8 @@ const SIM_TIMER_IRQ: u16 = 1 << 10;
 const CLOCK_DAY: usize = 0x03;
 const CLOCK_HOUR: usize = 0x04;
 const CLOCK_ALARM: usize = 0x05;
+/// AVILMA's watchdog in seconds. Zero cuts the power; the count itself is not modelled.
+const WATCHDOG: usize = 0x17;
 const CLOCK_SET: u16 = 1 << 15;
 const SECOND_IRQ: u16 = 1 << 2;
 const MINUTE_IRQ: u16 = 1 << 3;
@@ -59,6 +61,8 @@ pub struct Cbus {
     /// Time on the clock in seconds, and the cycle at which it goes up.
     clock: u32,
     clock_due: u64,
+    /// The firmware has cut the power.
+    pub off: bool,
     /// Registers the firmware reads that have no defined meaning yet.
     pub touched: std::collections::BTreeMap<(u8, u8), [u32; 2]>,
 }
@@ -74,7 +78,7 @@ impl Default for Cbus {
         let mut adc = [0; 16];
         adc[ADC_BATTERY] = 640;
         adc[ADC_BSI] = 640;
-        Cbus { data: 0, adc, registers: [0; 0x40], chip, current_due: None, sim_due: None, sim_loaded: false, clock: 0, clock_due: CPU_HZ, touched: Default::default() }
+        Cbus { data: 0, adc, registers: [0; 0x40], chip, current_due: None, sim_due: None, sim_loaded: false, clock: 0, clock_due: CPU_HZ, off: false, touched: Default::default() }
     }
 }
 
@@ -121,6 +125,15 @@ impl Cbus {
     /// Interrupt output of a power-management chip.
     pub fn interrupt(&self, slave: usize) -> bool {
         IRQ_MASK.iter().any(|&(s, mask)| s == slave && self.chip[s][IRQ_STATUS] & !self.chip[s][mask] != 0)
+    }
+
+    /// The chips as they are after a reset at `now`; the clock goes on.
+    pub fn restarted(&self, now: u64) -> Self {
+        let mut new = Cbus { adc: self.adc, clock: self.clock, clock_due: self.clock_due, ..Default::default() };
+        // Seconds that passed while the phone was off.
+        new.run(now);
+        new.chip[AVILMA][IRQ_STATUS] = 0;
+        new
     }
 
     pub fn set_power_key(&mut self, down: bool) {
@@ -184,6 +197,7 @@ impl Cbus {
                 self.sim_due = Some(now + self.chip[AVILMA][SIM_TIMER] as u64 * CPU_HZ / SLEEP_HZ);
             }
         }
+        self.off |= (slave, reg) == (AVILMA, WATCHDOG) && v & 0x3f == 0;
         if (slave, reg) == (AVILMA, CLOCK_ALARM) && v & CLOCK_SET != 0 && v & 0x3f < 60 {
             self.clock = self.clock / 86_400 * 86_400 + (v as u32 >> 8 & 0x1f) * 3600 + (v as u32 & 0x3f) * 60;
             self.clock_due = now + CPU_HZ;
@@ -199,7 +213,7 @@ impl Cbus {
     }
 }
 
-crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, sim_loaded, clock, clock_due } skip { touched });
+crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, sim_loaded, clock, clock_due, off } skip { touched });
 
 #[cfg(test)]
 mod tests {

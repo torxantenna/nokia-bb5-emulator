@@ -12,3 +12,4 @@ node_modules/
 !crates/bb5-core/tests/data/*.bin
 *.overlay
 /out/
+*.phone
