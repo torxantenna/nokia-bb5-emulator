@@ -5,6 +5,7 @@ const STAT: u32 = 0x08;
 const NACK: u32 = 1 << 1;
 const READY: u32 = 1 << 2;
 const CON_START: u32 = 1;
+const CON_STOP: u32 = 1 << 1;
 const CON_ENABLE: u32 = 1 << 15;
 
 #[derive(Default)]
@@ -29,8 +30,10 @@ impl I2c {
         let Some(r) = self.regs.get_mut(offset as usize / 4) else { return false };
         match offset {
             STAT => *r &= !v,
-            0x24 if v & (CON_START | CON_ENABLE) == CON_START | CON_ENABLE => {
-                *r = v & !CON_START;
+            // Start and stop conditions go out at once, which clears their bits.
+            0x24 if v & (CON_START | CON_ENABLE) != CON_START | CON_ENABLE => *r = v & !CON_STOP,
+            0x24 => {
+                *r = v & !(CON_START | CON_STOP);
                 self.regs[STAT as usize / 4] |= NACK | READY;
                 *self.probed.entry(self.regs[0x2c / 4]).or_default() += 1;
             }

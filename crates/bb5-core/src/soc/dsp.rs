@@ -36,6 +36,9 @@ const DEVICE: u8 = 0x7c;
 /// Phonet routing resource; message 4 announces a device.
 const ROUTER: u8 = 0xd0;
 const ANNOUNCE: u8 = 4;
+/// Ping. The MCU sends one now and then and resets the phone (reason 9) unless the DSP sends one
+/// back within 250 ms.
+const ALIVE: u8 = 0xda;
 
 /// How long the DSP takes to react to anything.
 const LATENCY: u64 = CPU_HZ / 10_000;
@@ -60,7 +63,6 @@ pub struct Dsp {
     ringing: u32,
     /// Shared memory the DSP may allocate from, as offsets into SDRAM.
     pool: (u32, u32),
-    next_buffer: u32,
     outgoing: VecDeque<[u32; 4]>,
     /// Phonet messages, both ways: cycle, from the MCU, bytes.
     pub log: Vec<(u64, bool, Vec<u8>)>,
@@ -147,17 +149,26 @@ impl Dsp {
                 let mut bytes: Vec<u8> = cell.iter().enumerate().flat_map(|(i, w)| w.to_le_bytes().into_iter().take(if i == 2 { 2 } else { 4 })).collect();
                 let length = 6 + u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
                 bytes.truncate(length);
-                self.log.push((now, true, bytes));
+                self.message(bytes, now);
             }
             KIND_BUFFER => {
                 let at = cell[3] as usize;
                 let length = sdram.get(at + 4..at + 6).map_or(0, |b| 6 + u16::from_be_bytes([b[0], b[1]]) as usize);
-                self.log.push((now, true, sdram.get(at..at + length).unwrap_or_default().to_vec()));
+                self.message(sdram.get(at..at + length).unwrap_or_default().to_vec(), now);
                 // Hand the buffer back.
                 self.outgoing.push_back([cell[3], 0, KIND_FREE << 24 | 2 << 16 | 1, 0]);
             }
             // The MCU returns our buffers; the pool is simply reused in order.
             _ => {}
+        }
+    }
+
+    /// Act on a Phonet message from the MCU.
+    fn message(&mut self, bytes: Vec<u8>, now: u64) {
+        let resource = bytes.get(3).copied();
+        self.log.push((now, true, bytes));
+        if resource == Some(ALIVE) {
+            self.send(&[MEDIUM, MCU, DEVICE, ALIVE, 0, 4, 0, 0, 0, 0], now);
         }
     }
 
