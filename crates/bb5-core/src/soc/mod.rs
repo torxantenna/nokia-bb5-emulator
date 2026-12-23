@@ -5,6 +5,7 @@
 
 pub mod cbus;
 pub mod dma;
+pub mod dsp;
 pub mod gpio;
 pub mod i2c;
 pub mod intc;
@@ -53,6 +54,7 @@ pub struct Soc {
     pub gpio: gpio::Gpio,
     pub lcd: lcd::Lcd,
     pub dma: dma::Dma,
+    pub dsp: dsp::Dsp,
     pub i2c: i2c::I2c,
     pub ring: ring::Ring,
     pub otg: otg::Otg,
@@ -118,6 +120,7 @@ impl Soc {
             gpio: Default::default(),
             lcd: Default::default(),
             dma: Default::default(),
+            dsp: Default::default(),
             i2c: Default::default(),
             ring: Default::default(),
             otg: Default::default(),
@@ -158,6 +161,18 @@ impl Soc {
                 self.intc.raise(c);
             }
         }
+        if self.dsp.due.is_some_and(|due| self.cycles >= due) {
+            self.dsp.run(self.cycles, &mut self.iram, &mut self.sdram);
+            self.dsp_changed();
+        }
+        self.schedule();
+    }
+
+    /// Pass the DSP's doorbells on to the interrupt controller.
+    fn dsp_changed(&mut self) {
+        for bit in 0..6 {
+            self.intc.set_level(dsp::FIRST_SOURCE + bit, self.dsp.ringing() >> bit & 1 != 0);
+        }
         self.schedule();
     }
 
@@ -194,6 +209,7 @@ impl Soc {
             .iter()
             .map(|t| t.due())
             .chain(self.dma.channels.iter().filter_map(|c| c.done))
+            .chain(self.dsp.due)
             .min()
             .unwrap();
     }
@@ -301,6 +317,19 @@ impl Soc {
             }
             // Requests a coherent sample of the sleep counter; ours always is.
             0x2004_0494 => {}
+            // DSP reset release, and the doorbells between the two cores.
+            0x2003_2d18 if v & 1 != 0 => {
+                self.dsp.release(self.cycles);
+                self.dsp_changed();
+            }
+            0x2004_0284 => {
+                self.dsp.bell(v, self.cycles);
+                self.schedule();
+            }
+            0x2004_0288 => {
+                self.dsp.acknowledge(v);
+                self.dsp_changed();
+            }
             _ if self.modelled_write(pa, v) => {}
             _ => {
                 let shift = (pa & 3) * 8;
