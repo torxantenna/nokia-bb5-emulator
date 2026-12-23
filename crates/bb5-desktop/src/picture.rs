@@ -127,7 +127,7 @@ impl Picture {
             (0..n).map(place).collect()
         };
         let mix = |a: u32, b: u32, f: u32| {
-            let part = |mask: u32| ((a & mask) as u64 * (256 - f) as u64 + (b & mask) as u64 * f as u64 >> 8) as u32 & mask;
+            let part = |mask: u32| (((a & mask) as u64 * (256 - f) as u64 + (b & mask) as u64 * f as u64) >> 8) as u32 & mask;
             part(0xff00ff) | part(0x00ff00)
         };
         let columns = map(window.0, left, WIDTH);

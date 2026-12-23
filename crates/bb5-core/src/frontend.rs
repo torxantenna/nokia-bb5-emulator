@@ -7,16 +7,12 @@ use crate::{Machine, Stop};
 const SLICE: u64 = CPU_HZ / 1000;
 
 /// Runs a phone against a real clock.
+#[derive(Default)]
 pub struct Pace {
     /// Real time, in milliseconds, up to which the phone has run.
     at: Option<f64>,
 }
 
-impl Default for Pace {
-    fn default() -> Self {
-        Pace { at: None }
-    }
-}
 
 impl Pace {
     /// Catch up with real time, for at most `limit` milliseconds of work. `now` tells the time.

@@ -27,6 +27,8 @@ const CLOCK_HOUR: usize = 0x04;
 const CLOCK_ALARM: usize = 0x05;
 /// AVILMA's watchdog in seconds. Zero cuts the power; the count itself is not modelled.
 const WATCHDOG: usize = 0x17;
+/// Correction of the clock's speed; only kept.
+const CLOCK_TRIM: usize = 6;
 const CLOCK_SET: u16 = 1 << 15;
 const SECOND_IRQ: u16 = 1 << 2;
 const MINUTE_IRQ: u16 = 1 << 3;
@@ -116,8 +118,8 @@ impl Cbus {
         match (slave, reg) {
             // The channel stays in bits 10-13; the conversion result replaces the rest.
             (AVILMA, ADC) => v & 0x3c00 | self.adc[(v >> 10 & 15) as usize],
-            (AVILMA, CLOCK_DAY) => (self.clock / 86_400 << 8 | self.clock % 60) as u16,
-            (AVILMA, CLOCK_HOUR) => (self.clock / 3600 % 24 << 8 | self.clock / 60 % 60) as u16,
+            (AVILMA, CLOCK_DAY) => (((self.clock / 86_400) << 8) | (self.clock % 60)) as u16,
+            (AVILMA, CLOCK_HOUR) => (((self.clock / 3600 % 24) << 8) | (self.clock / 60 % 60)) as u16,
             _ => v,
         }
     }
@@ -130,6 +132,11 @@ impl Cbus {
     /// The chips as they are after a reset at `now`; the clock goes on.
     pub fn restarted(&self, now: u64) -> Self {
         let mut new = Cbus { adc: self.adc, clock: self.clock, clock_due: self.clock_due, ..Default::default() };
+        // The clock's own registers stay powered. The firmware takes a changed alarm to mean that the
+        // clock had stopped, and asks for the time again.
+        for reg in [CLOCK_ALARM, CLOCK_TRIM] {
+            new.chip[AVILMA][reg] = self.chip[AVILMA][reg];
+        }
         // Seconds that passed while the phone was off.
         new.run(now);
         new.chip[AVILMA][IRQ_STATUS] = 0;
@@ -163,13 +170,13 @@ impl Cbus {
             // The day counter has eight bits.
             self.clock = (self.clock + 1) % (256 * 86_400);
             let mut events = SECOND_IRQ;
-            if self.clock % 60 == 0 {
+            if self.clock.is_multiple_of(60) {
                 events |= MINUTE_IRQ;
                 if self.chip_read(AVILMA, CLOCK_HOUR) == self.chip[AVILMA][CLOCK_ALARM] & 0x1f3f {
                     events |= ALARM_IRQ;
                 }
             }
-            if self.clock % 86_400 == 0 {
+            if self.clock.is_multiple_of(86_400) {
                 events |= DAY_IRQ;
             }
             self.chip[AVILMA][IRQ_STATUS] |= events;

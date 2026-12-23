@@ -110,6 +110,9 @@ dependencies = [
 [[package]]
 name = "bb5-core"
 version = "0.1.0"
+dependencies = [
+ "bb5-fw",
+]
 
 [[package]]
 name = "bb5-desktop"
