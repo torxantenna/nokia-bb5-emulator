@@ -111,6 +111,8 @@ impl Nor {
             (Unlock2, 0xa0) => Program,
             (Unlock2, 0x80) => EraseSetup,
             (Unlock2, 0x25) => BufferCount { sector: at as usize },
+            // Block lock and unlock; protection is not modelled.
+            (Array, 0x60) => Array,
             // The burst configuration is carried by the address; reads behave the same.
             (Unlock2, 0xc0) => Array,
             (state, _) => {

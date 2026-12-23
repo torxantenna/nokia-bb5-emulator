@@ -6,6 +6,7 @@
 pub mod cbus;
 pub mod dma;
 pub mod gpio;
+pub mod i2c;
 pub mod intc;
 pub mod lcd;
 pub mod nor;
@@ -20,6 +21,7 @@ pub const SDRAM_SIZE: usize = 32 << 20;
 pub const IRAM_BASE: u32 = 0x0800_0000;
 pub const IRAM_SIZE: usize = 64 << 10;
 
+const I2C_SOURCE: usize = 0x7b;
 /// GenIO outputs wired to the displays (chip selects active low, shared reset active low).
 const LCD_SELECT: [usize; 2] = [26, 47];
 const LCD_RESET: usize = 55;
@@ -48,6 +50,7 @@ pub struct Soc {
     pub gpio: gpio::Gpio,
     pub lcd: lcd::Lcd,
     pub dma: dma::Dma,
+    pub i2c: i2c::I2c,
     /// Hardware semaphores shared with the DSP: true while free. Reading takes one.
     semaphores: [bool; 31],
     /// Scheduler tick, then the microsecond event timer.
@@ -109,6 +112,7 @@ impl Soc {
             gpio: Default::default(),
             lcd: Default::default(),
             dma: Default::default(),
+            i2c: Default::default(),
             semaphores: [false; 31],
             timers: Default::default(),
             next_event: u64::MAX,
@@ -190,6 +194,7 @@ impl Soc {
         match pa {
             0x2002_2200..=0x2002_22ff => self.lcd.read(pa & 0xff),
             0x2003_1c00..=0x2003_1dff => self.gpio.read(pa & 0x1ff),
+            0x2003_2200..=0x2003_22ff => self.i2c.read(pa & 0xff),
             0x2004_0780..=0x2004_227f => self.dma.read(pa - 0x2004_0780),
             0x2004_0100..=0x2004_01ff => self.timers[(pa >> 7 & 1) as usize].read(pa & 0x7f, self.cycles),
             0x2004_0204..=0x2004_027f => Some(std::mem::take(&mut self.semaphores[(pa >> 2 & 31) as usize - 1]) as u32),
@@ -207,6 +212,11 @@ impl Soc {
                 if !self.gpio.driven(LCD_RESET) {
                     self.lcd.panels.iter_mut().for_each(|p| p.reset());
                 }
+                done
+            }
+            0x2003_2200..=0x2003_22ff => {
+                let done = self.i2c.write(pa & 0xff, v);
+                self.intc.set_level(I2C_SOURCE, self.i2c.interrupt());
                 done
             }
             0x2004_0780..=0x2004_227f => {

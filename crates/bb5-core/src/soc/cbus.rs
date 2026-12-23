@@ -2,10 +2,17 @@
 
 const AVILMA: usize = 1;
 const BETTY: usize = 2;
+const ADC: usize = 0x08;
+const STATUS: usize = 0x16;
+const BATTERY_PRESENT: u16 = 1 << 8;
+const ADC_BATTERY: usize = 8;
+const ADC_BSI: usize = 1;
 
 #[derive(Clone)]
 pub struct Cbus {
     data: u32,
+    /// 10-bit results by ADC channel.
+    pub adc: [u16; 16],
     registers: [u32; 0x40],
     /// Chip registers, indexed by slave address and register number.
     pub chip: [[u16; 32]; 8],
@@ -20,7 +27,11 @@ impl Default for Cbus {
         chip[AVILMA][0] = 0x0295;
         // BETTY 2.1.
         chip[BETTY][0] = 0x0b21;
-        Cbus { data: 0, registers: [0; 0x40], chip, touched: Default::default() }
+        chip[AVILMA][STATUS] = BATTERY_PRESENT;
+        let mut adc = [0; 16];
+        adc[ADC_BATTERY] = 640;
+        adc[ADC_BSI] = 640;
+        Cbus { data: 0, adc, registers: [0; 0x40], chip, touched: Default::default() }
     }
 }
 
@@ -54,7 +65,12 @@ impl Cbus {
     }
 
     fn chip_read(&mut self, slave: usize, reg: usize) -> u16 {
-        self.chip[slave][reg]
+        let v = self.chip[slave][reg];
+        match (slave, reg) {
+            // The channel stays in bits 10-13; the conversion result replaces the rest.
+            (AVILMA, ADC) => v & 0x3c00 | self.adc[(v >> 10 & 15) as usize],
+            _ => v,
+        }
     }
 
     fn chip_write(&mut self, slave: usize, reg: usize, v: u16) {

@@ -98,6 +98,7 @@ fn run() -> Result<(), String> {
     if report {
         println!("replaced behaviour: {:?}", m.hle.used);
         println!("secure services: {:x?}", m.hle.services);
+        println!("I2C addresses without a device: {:x?}", m.soc.i2c.probed);
         println!("interrupts taken: {:x?}", m.soc.intc.taken.iter().enumerate().filter(|(_, n)| **n > 0).collect::<Vec<_>>());
         println!("interrupts enabled {:x?}, blocked {:x?}, gate {:x?}", m.soc.intc.enabled(), m.soc.intc.blocked(), m.soc.intc.read(0x90));
         println!("unmodelled registers:");
