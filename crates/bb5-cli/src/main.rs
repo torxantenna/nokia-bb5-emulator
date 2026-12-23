@@ -1,5 +1,6 @@
 //! Headless runner: boots the firmware, prints its trace output and reports what is unmodelled.
 
+use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use std::process::ExitCode;
@@ -9,7 +10,10 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
                    [--calls ADDR,...] [--watch PHYSICAL,...] [--until-color RRGGBB]
-ADDR is hexadecimal. --io logs every device access.";
+                   [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
+                   [--key NUMBER@SECONDS]...
+ADDR is hexadecimal. --io logs every device access.
+--power says how long the power key is held from the start (1 second); --key taps a keypad key.";
 
 fn main() -> ExitCode {
     match run() {
@@ -19,6 +23,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Something done to the phone from outside.
+enum Input {
+    Pin(usize, bool),
+    Key(usize, bool),
+    Power(bool),
+}
+
+/// Virtual time in cycles.
+fn cycles(seconds: &str) -> Result<u64, String> {
+    let s: f64 = seconds.parse().map_err(|_| format!("bad time {seconds}"))?;
+    Ok((s * CPU_HZ as f64) as u64)
 }
 
 fn hex(s: &str) -> Result<u32, String> {
@@ -47,6 +64,8 @@ fn run() -> Result<(), String> {
     let (mut version, mut count, mut breaks, mut dumps) = (None, 50_000_000u64, vec![], vec![]);
     let (mut quiet, mut io, mut exceptions, mut report) = (false, false, false, false);
     let mut watches = vec![];
+    let mut inputs: Vec<(u64, Input)> = vec![(0, Input::Power(true))];
+    let mut power = CPU_HZ;
     let (mut calls, mut until) = (vec![], None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     while let Some(a) = args.next() {
@@ -69,6 +88,22 @@ fn run() -> Result<(), String> {
                 for a in value()?.split(',') {
                     watches.push((hex(a)?, 0));
                 }
+            }
+            "--pin" => {
+                let v = value()?;
+                let (change, at) = v.split_once('@').unwrap_or((&v, "0"));
+                let (pin, level) = change.split_once('=').ok_or("--pin NUMBER=LEVEL[@SECONDS]")?;
+                let pin = pin.parse().ok().filter(|&p| p < 96).ok_or("bad pin")?;
+                inputs.push((cycles(at)?, Input::Pin(pin, level == "1")));
+            }
+            "--power" => power = cycles(&value()?)?,
+            "--key" => {
+                let v = value()?;
+                let (key, at) = v.split_once('@').ok_or("--key NUMBER@SECONDS")?;
+                let key = key.parse().ok().filter(|&k| k < 25).ok_or("bad key")?;
+                let at = cycles(at)?;
+                inputs.push((at, Input::Key(key, true)));
+                inputs.push((at + CPU_HZ / 5, Input::Key(key, false)));
             }
             "--until-color" => until = Some(hex(&value()?)?),
             "--flash" => flash_in = Some(value()?),
@@ -97,8 +132,19 @@ fn run() -> Result<(), String> {
     let start = std::time::Instant::now();
     // In slices, so that polling an unmodelled register can end the run early.
     let mut left = count;
+    inputs.push((power, Input::Power(false)));
+    inputs.sort_by_key(|i| i.0);
+    let mut inputs = inputs.into_iter().peekable();
     let stop = loop {
-        let slice = left.min(if until.is_some() { 1000 } else { 10_000_000 });
+        while let Some((_, input)) = inputs.next_if(|i| i.0 <= m.soc.cycles) {
+            match input {
+                Input::Pin(pin, level) => m.soc.set_pin(pin, level),
+                Input::Key(key, down) => m.soc.set_key(key, down),
+                Input::Power(down) => m.soc.set_power_key(down),
+            }
+        }
+        let to_input = inputs.peek().map_or(u64::MAX, |i| i.0 - m.soc.cycles);
+        let slice = left.min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 });
         let changes = m.soc.lcd.panels[0].changes;
         let before: std::collections::BTreeMap<u32, u64> = m.soc.unmodelled.iter().map(|(a, t)| (*a, t.reads)).collect();
         let stop = m.run(slice);

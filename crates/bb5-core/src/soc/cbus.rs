@@ -17,6 +17,9 @@ const CURRENT_UNIT: u64 = CPU_HZ / 4;
 const ADC: usize = 0x08;
 const STATUS: usize = 0x16;
 const BATTERY_PRESENT: u16 = 1 << 8;
+/// High while the power key is up. A press also raises interrupt 15 (bit 0).
+const POWER_KEY_UP: u16 = 1 << 5;
+const POWER_KEY_IRQ: u16 = 1;
 const ADC_BATTERY: usize = 8;
 const ADC_BSI: usize = 1;
 
@@ -41,7 +44,7 @@ impl Default for Cbus {
         chip[AVILMA][0] = 0x0295;
         // BETTY 2.1.
         chip[BETTY][0] = 0x0b21;
-        chip[AVILMA][STATUS] = BATTERY_PRESENT;
+        chip[AVILMA][STATUS] = BATTERY_PRESENT | POWER_KEY_UP;
         let mut adc = [0; 16];
         adc[ADC_BATTERY] = 640;
         adc[ADC_BSI] = 640;
@@ -90,6 +93,12 @@ impl Cbus {
     /// Interrupt output of a power-management chip.
     pub fn interrupt(&self, slave: usize) -> bool {
         IRQ_MASK.iter().any(|&(s, mask)| s == slave && self.chip[s][IRQ_STATUS] & !self.chip[s][mask] != 0)
+    }
+
+    pub fn set_power_key(&mut self, down: bool) {
+        let status = &mut self.chip[AVILMA][STATUS];
+        *status = *status & !POWER_KEY_UP | if down { 0 } else { POWER_KEY_UP };
+        self.chip[AVILMA][IRQ_STATUS] |= POWER_KEY_IRQ;
     }
 
     /// Finish the current measurement if its time is up. The result stays 0: nothing is drawn.
