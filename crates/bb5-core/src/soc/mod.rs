@@ -11,6 +11,7 @@ pub mod intc;
 pub mod lcd;
 pub mod nor;
 pub mod timer;
+pub mod mmc;
 pub mod xti;
 
 use crate::cpu::Bus;
@@ -51,6 +52,7 @@ pub struct Soc {
     pub lcd: lcd::Lcd,
     pub dma: dma::Dma,
     pub i2c: i2c::I2c,
+    pub mmc: mmc::Mmc,
     /// Hardware semaphores shared with the DSP: true while free. Reading takes one.
     semaphores: [bool; 31],
     /// Scheduler tick, then the microsecond event timer.
@@ -113,6 +115,7 @@ impl Soc {
             lcd: Default::default(),
             dma: Default::default(),
             i2c: Default::default(),
+            mmc: Default::default(),
             semaphores: [false; 31],
             timers: Default::default(),
             next_event: u64::MAX,
@@ -194,6 +197,7 @@ impl Soc {
         match pa {
             0x2002_2200..=0x2002_22ff => self.lcd.read(pa & 0xff),
             0x2003_1c00..=0x2003_1dff => self.gpio.read(pa & 0x1ff),
+            0x2003_2700..=0x2003_277f => self.mmc.read(pa - 0x2003_2700),
             0x2003_2200..=0x2003_22ff => self.i2c.read(pa & 0xff),
             0x2004_0780..=0x2004_227f => self.dma.read(pa - 0x2004_0780),
             0x2004_0100..=0x2004_01ff => self.timers[(pa >> 7 & 1) as usize].read(pa & 0x7f, self.cycles),
@@ -214,6 +218,7 @@ impl Soc {
                 }
                 done
             }
+            0x2003_2700..=0x2003_277f => self.mmc.write(pa - 0x2003_2700, v),
             0x2003_2200..=0x2003_22ff => {
                 let done = self.i2c.write(pa & 0xff, v);
                 self.intc.set_level(I2C_SOURCE, self.i2c.interrupt());
@@ -307,7 +312,7 @@ macro_rules! access {
             match region(pa) {
                 Region::Sdram(at) => <$t>::from_le_bytes(get(&self.sdram, at)),
                 Region::Nor(at) if self.nor.is_array() => <$t>::from_le_bytes(get(&self.nor.bytes, at as usize)),
-                Region::Nor(at) => self.nor.read(at) as $t,
+                Region::Nor(at) => self.nor.read(at, self.cycles) as $t,
                 Region::Iram(at) => <$t>::from_le_bytes(get(&self.iram, at)),
                 Region::Device => self.device_read(pa, $size) as $t,
             }
@@ -317,7 +322,7 @@ macro_rules! access {
             match region(pa) {
                 Region::Sdram(at) => put(&mut self.sdram, at, v.to_le_bytes()),
                 Region::Iram(at) => put(&mut self.iram, at, v.to_le_bytes()),
-                Region::Nor(at) => self.nor.write(at, v as u32, $size),
+                Region::Nor(at) => self.nor.write(at, v as u32, $size, self.cycles),
                 Region::Device => self.device_write(pa, v as u32, $size),
             }
         }

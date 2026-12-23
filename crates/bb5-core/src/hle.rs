@@ -9,6 +9,8 @@ use crate::soc::Soc;
 pub const ROM_ENTRY: u32 = 0xffff_0808;
 /// First three words of every secure service identifier; the fourth holds the service number.
 const SERVICE_ID: [u32; 3] = [0x96bd_0fab, 0x71c2_2aaf, 0xaf64_62d2];
+/// Signed image check; MCUSW runs it over the DSP code before starting the DSP.
+const SERVICE_VERIFY_IMAGE: u32 = 0x14;
 const SUCCESS: u32 = 1;
 const FAILURE: u32 = 0;
 
@@ -48,6 +50,10 @@ impl Hle {
     fn service(&mut self, number: u32, caller: u32) -> u32 {
         let entry = self.services.entry(number).or_default();
         *entry = (entry.0 + 1, caller);
+        if number == SERVICE_VERIFY_IMAGE {
+            self.note("boot ROM: signed image check reported success");
+            return SUCCESS;
+        }
         FAILURE
     }
 }

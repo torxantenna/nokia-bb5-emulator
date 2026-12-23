@@ -7,6 +7,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: bb5 info ZIP
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
+                   [--flash FILE] [--save-flash FILE] [--stuck READS]
 ADDR is hexadecimal. --io logs every device access.";
 
 fn main() -> ExitCode {
@@ -44,6 +45,7 @@ fn run() -> Result<(), String> {
     }
     let (mut version, mut count, mut breaks, mut dumps) = (None, 50_000_000u64, vec![], vec![]);
     let (mut quiet, mut io, mut exceptions, mut report) = (false, false, false, false);
+    let (mut flash_in, mut flash_out, mut stuck) = (None, None, None);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
         match a.as_str() {
@@ -55,6 +57,9 @@ fn run() -> Result<(), String> {
                 let (at, n) = v.split_once(':').ok_or("--dump ADDR:WORDS")?;
                 dumps.push((hex(at)?, n.parse::<u32>().map_err(|_| "bad word count")?));
             }
+            "--flash" => flash_in = Some(value()?),
+            "--save-flash" => flash_out = Some(value()?),
+            "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
             "--quiet" => quiet = true,
             "--io" => io = true,
             "--exceptions" => exceptions = true,
@@ -64,13 +69,33 @@ fn run() -> Result<(), String> {
     }
     let set = package.select(version.as_deref()).ok_or("no such firmware version")?;
     let mut m = Machine::new(set.flash(64 << 20).map_err(|e| e.to_string())?.bytes);
+    if let Some(path) = flash_in {
+        m.soc.nor.bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    }
     m.soc.trace.echo = !quiet;
     m.soc.verbose = io;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
 
     let start = std::time::Instant::now();
-    let stop = m.run(count);
+    // In slices, so that polling an unmodelled register can end the run early.
+    let mut left = count;
+    let stop = loop {
+        let slice = left.min(10_000_000);
+        let before: std::collections::BTreeMap<u32, u64> = m.soc.unmodelled.iter().map(|(a, t)| (*a, t.reads)).collect();
+        let stop = m.run(slice);
+        left -= slice;
+        let polled = m.soc.unmodelled.iter().find(|(a, t)| stuck.is_some_and(|n| t.reads - before.get(a).unwrap_or(&0) > n));
+        if let Some((a, _)) = polled {
+            println!("polling unmodelled register {a:08x}");
+        }
+        if stop != Stop::Budget || left == 0 || polled.is_some() {
+            break stop;
+        }
+    };
+    if let Some(path) = flash_out {
+        std::fs::write(path, &m.soc.nor.bytes).map_err(|e| e.to_string())?;
+    }
     let seconds = start.elapsed().as_secs_f64();
     let n = m.cpu.instructions;
     println!("stopped: {stop:x?} after {n} instructions ({:.0} MIPS)", n as f64 / seconds / 1e6);
@@ -81,6 +106,9 @@ fn run() -> Result<(), String> {
     if stop != Stop::Budget || report {
         let b: Vec<_> = m.branches().iter().rev().take(16).map(|(f, t)| format!("{f:x}>{t:x}")).collect();
         println!("recent branches, newest first: {}", b.join(" "));
+    }
+    if stop != Stop::Budget || report {
+        println!("likely callers, innermost first: {}", callers(&mut m).join(" "));
     }
     for (at, words) in dumps {
         for i in 0..words {
@@ -110,4 +138,28 @@ fn run() -> Result<(), String> {
         println!("unknown flash commands: {:x?}", m.soc.nor.unknown);
     }
     Ok(())
+}
+
+/// Return addresses found on the stack: values that point just after a call. The firmware keeps no
+/// frame pointers, so stale entries are possible.
+fn callers(m: &mut Machine) -> Vec<String> {
+    let (sp, mut found) = (m.cpu.r[13], vec![format!("{:x}", m.cpu.r[14] & !1)]);
+    for i in 0..256 {
+        let Some(v) = m.cpu.peek32(&mut m.soc, sp + 4 * i) else { break };
+        if v >> 24 != 0xf0 && v >> 24 != 0xf1 && v >> 24 != 0xfe {
+            continue;
+        }
+        let call = if v & 1 != 0 {
+            let at = v & !1;
+            let half = |m: &mut Machine, a: u32| m.cpu.peek32(&mut m.soc, a & !3).map_or(0, |w| w >> ((a & 2) * 8) & 0xffff);
+            let (first, second) = (half(m, at - 4), half(m, at - 2));
+            first >> 11 == 0x1e && matches!(second >> 11, 0x1d | 0x1f) || second & 0xff87 == 0x4780
+        } else {
+            v & 3 == 0 && m.cpu.peek32(&mut m.soc, v - 4).is_some_and(|w| w >> 24 & 0xf == 0xb || w >> 25 == 0x7d)
+        };
+        if call {
+            found.push(format!("{:x}", v & !1));
+        }
+    }
+    found
 }
