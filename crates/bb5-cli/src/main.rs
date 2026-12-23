@@ -11,8 +11,8 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
                    [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
-                   [--key NUMBER@SECONDS]...
-ADDR is hexadecimal. --io logs every device access.
+                   [--key NUMBER@SECONDS]... [--sound FILE.wav]
+ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a keypad key.
 --calls logs calls to functions, from --after on; --call-memory adds what their arguments point to.";
 
@@ -33,6 +33,20 @@ enum Input {
     Power(bool),
     /// Start logging calls to these functions.
     Log(Vec<u32>),
+}
+
+/// A WAV file of 48 kHz stereo samples.
+fn wav(samples: &[[i16; 2]]) -> Vec<u8> {
+    let size = samples.len() as u32 * 4;
+    let mut out = b"RIFF".to_vec();
+    out.extend((size + 36).to_le_bytes());
+    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    out.extend(48_000u32.to_le_bytes());
+    out.extend(192_000u32.to_le_bytes());
+    out.extend(b"\x04\0\x10\0data");
+    out.extend(size.to_le_bytes());
+    out.extend(samples.iter().flatten().flat_map(|s| s.to_le_bytes()));
+    out
 }
 
 /// Virtual time in cycles.
@@ -72,6 +86,7 @@ fn run() -> Result<(), String> {
     let mut after = 0;
     let (mut calls, mut call_memory, mut until) = (vec![], false, None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
+    let mut sound = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
         match a.as_str() {
@@ -106,7 +121,7 @@ fn run() -> Result<(), String> {
             "--key" => {
                 let v = value()?;
                 let (key, at) = v.split_once('@').ok_or("--key NUMBER@SECONDS")?;
-                let key = key.parse().ok().filter(|&k| k < 25).ok_or("bad key")?;
+                let key = key.parse().ok().filter(|&k| k < bb5_core::soc::KEYS).ok_or("bad key")?;
                 let at = cycles(at)?;
                 inputs.push((at, Input::Key(key, true)));
                 inputs.push((at + CPU_HZ / 5, Input::Key(key, false)));
@@ -114,6 +129,7 @@ fn run() -> Result<(), String> {
             "--until-color" => until = Some(hex(&value()?)?),
             "--flash" => flash_in = Some(value()?),
             "--save-flash" => flash_out = Some(value()?),
+            "--sound" => sound = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
             "--screens" => screens = Some(value()?),
             "--quiet" => quiet = true,
@@ -129,7 +145,7 @@ fn run() -> Result<(), String> {
         m.soc.nor.bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     }
     m.soc.trace.echo = !quiet;
-    m.soc.verbose = io;
+    m.soc.verbose = io && after == 0;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));
@@ -147,7 +163,10 @@ fn run() -> Result<(), String> {
             match input {
                 Input::Pin(pin, level) => m.soc.set_pin(pin, level),
                 Input::Key(key, down) => m.soc.set_key(key, down),
-                Input::Log(calls) => m.calls = calls,
+                Input::Log(calls) => {
+                    m.calls = calls;
+                    m.soc.verbose = io;
+                }
                 Input::Power(down) => m.soc.set_power_key(down),
             }
         }
@@ -205,9 +224,13 @@ fn run() -> Result<(), String> {
         }
         println!();
     }
+    if let Some(path) = sound {
+        std::fs::write(&path, wav(&m.soc.dsp.take_sound())).map_err(|e| format!("{path}: {e}"))?;
+    }
     if report {
         println!("replaced behaviour: {:?}", m.hle.used);
         println!("secure services: {:x?}", m.hle.services);
+        println!("protected applications: {:x?}", m.hle.applications);
         for (at, from_mcu, bytes) in &m.soc.dsp.log {
             println!("  {:8.3} s {} {bytes:02x?}", *at as f64 / bb5_core::soc::timer::CPU_HZ as f64, if *from_mcu { "to DSP  " } else { "from DSP" });
         }

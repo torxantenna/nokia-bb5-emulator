@@ -25,6 +25,9 @@ pub const SDRAM_SIZE: usize = 32 << 20;
 pub const IRAM_BASE: u32 = 0x0800_0000;
 pub const IRAM_SIZE: usize = 64 << 10;
 
+/// Number of keypad keys.
+pub const KEYS: usize = 26;
+
 const I2C_SOURCE: usize = 0x7b;
 /// GenIO outputs wired to the displays (chip selects active low, shared reset active low).
 const LCD_SELECT: [usize; 2] = [26, 47];
@@ -232,9 +235,13 @@ impl Soc {
         self.wires();
     }
 
-    /// Press or release a keypad key by matrix number.
+    /// Press or release a keypad key: a matrix number, or `KEYS - 1` for the one on its own line.
     pub fn set_key(&mut self, key: usize, down: bool) {
-        self.gpio.set_key(key, down);
+        if key == KEYS - 1 {
+            self.gpio.set_input(gpio::SINGLE_KEY, !down);
+        } else {
+            self.gpio.set_key(key, down);
+        }
         self.wires();
     }
 

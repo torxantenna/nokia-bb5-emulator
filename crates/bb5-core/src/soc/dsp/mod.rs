@@ -5,6 +5,8 @@
 //! messages through two rings of 16 cells. Field meanings come from the firmware's own MDI crash dump
 //! ("Cntrs: M2D W/R %d / %d, D2M W/R %d / %d") and its mailbox code.
 
+mod audio;
+
 use std::collections::VecDeque;
 
 use super::timer::CPU_HZ;
@@ -22,9 +24,11 @@ const BELL_HELLO: u32 = 0x10;
 /// Doorbells to the MCU: bit n is interrupt source 0x12 + n.
 pub const FIRST_SOURCE: usize = 0x12;
 const RING_MESSAGE: u32 = 0x02;
+/// The MCU's sender can go on: it stops after handing buffers back, and when its ring is full.
+const RING_RESUME: u32 = 0x08;
 const RING_HELLO: u32 = 0x20;
 
-/// Message kinds, the top byte of a cell's third word.
+/// Message kinds, the top byte of a cell's third word. The bit for freed buffers comes with others.
 const KIND_INLINE: u32 = 4;
 const KIND_BUFFER: u32 = 6;
 const KIND_FREE: u32 = 8;
@@ -39,6 +43,15 @@ const ANNOUNCE: u8 = 4;
 /// Ping. The MCU sends one now and then and resets the phone (reason 9) unless the DSP sends one
 /// back within 250 ms.
 const ALIVE: u8 = 0xda;
+
+/// Audio device; see `audio`.
+const AUDIO: u8 = 0xf3;
+
+/// Where the MCU maps the shared memory (a constant in its memory setup).
+const MAPPED: u32 = 0xe080_0000;
+/// Buffers for messages to the MCU, used in turn, after the audio rings in shared memory.
+const BUFFERS: u32 = 32;
+const BUFFER_SIZE: u32 = 0x200;
 
 /// How long the DSP takes to react to anything.
 const LATENCY: u64 = CPU_HZ / 10_000;
@@ -61,9 +74,13 @@ pub struct Dsp {
     pub due: Option<u64>,
     /// Doorbells rung and not yet acknowledged by the MCU.
     ringing: u32,
-    /// Shared memory the DSP may allocate from, as offsets into SDRAM.
+    /// Shared memory the DSP may allocate from: offset into SDRAM and size.
     pool: (u32, u32),
     outgoing: VecDeque<[u32; 4]>,
+    /// Replies that are not due yet.
+    later: Vec<(u64, Vec<u8>)>,
+    next_buffer: u32,
+    audio: audio::Audio,
     /// Phonet messages, both ways: cycle, from the MCU, bytes.
     pub log: Vec<(u64, bool, Vec<u8>)>,
 }
@@ -95,8 +112,17 @@ impl Dsp {
             Link::Up => u32::MAX,
         };
         if bits & expected != 0 {
-            self.due.get_or_insert(now + LATENCY);
+            self.wake(now + LATENCY);
         }
+    }
+
+    fn wake(&mut self, at: u64) {
+        self.due = Some(self.due.map_or(at, |due| due.min(at)));
+    }
+
+    /// Take the sound played since the last call: 48 kHz stereo.
+    pub fn take_sound(&mut self) -> Vec<[i16; 2]> {
+        std::mem::take(&mut self.audio.played)
     }
 
     pub fn acknowledge(&mut self, bits: u32) {
@@ -116,10 +142,22 @@ impl Dsp {
                 self.ringing |= RING_HELLO;
             }
             Link::Configuring | Link::Up => {
+                let waiting = (word(iram, M2D) & 0x1f) + 2 * CELLS - (word(iram, D2M) >> 16 & 0x1f);
+                if waiting % (2 * CELLS) == CELLS {
+                    self.ringing |= RING_RESUME;
+                }
                 while let Some(cell) = self.take(iram) {
                     self.receive(cell, now, sdram);
                 }
+                let (ready, later) = std::mem::take(&mut self.later).into_iter().partition(|(at, _)| *at <= now);
+                self.later = later;
+                for (_, bytes) in ready {
+                    self.send(&bytes, now, sdram);
+                }
                 self.flush(iram);
+                if let Some(at) = self.later.iter().map(|(at, _)| *at).min() {
+                    self.wake(at);
+                }
             }
         }
     }
@@ -136,12 +174,12 @@ impl Dsp {
         Some(std::array::from_fn(|i| word(ram, at + i * 4)))
     }
 
-    fn receive(&mut self, cell: [u32; 4], now: u64, sdram: &[u8]) {
+    fn receive(&mut self, cell: [u32; 4], now: u64, sdram: &mut [u8]) {
         if self.link == Link::Configuring {
             self.link = Link::Up;
-            // Pool size, a byte order mark, version bits, pool offset.
+            // Shared memory size, a byte order mark, version bits, shared memory offset.
             self.pool = (cell[3], cell[0]);
-            self.send(&[MEDIUM, MCU, DEVICE, ROUTER, 0, 4, ANNOUNCE, 4, 0, 0], now);
+            self.send(&[MEDIUM, MCU, DEVICE, ROUTER, 0, 4, ANNOUNCE, 4, 0, 0], now, sdram);
             return;
         }
         match cell[2] >> 24 & 0xf {
@@ -149,37 +187,53 @@ impl Dsp {
                 let mut bytes: Vec<u8> = cell.iter().enumerate().flat_map(|(i, w)| w.to_le_bytes().into_iter().take(if i == 2 { 2 } else { 4 })).collect();
                 let length = 6 + u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
                 bytes.truncate(length);
-                self.message(bytes, now);
+                self.message(bytes, now, sdram);
             }
             KIND_BUFFER => {
                 let at = cell[3] as usize;
                 let length = sdram.get(at + 4..at + 6).map_or(0, |b| 6 + u16::from_be_bytes([b[0], b[1]]) as usize);
-                self.message(sdram.get(at..at + length).unwrap_or_default().to_vec(), now);
+                self.message(sdram.get(at..at + length).unwrap_or_default().to_vec(), now, sdram);
                 // Hand the buffer back.
                 self.outgoing.push_back([cell[3], 0, KIND_FREE << 24 | 2 << 16 | 1, 0]);
             }
-            // The MCU returns our buffers; the pool is simply reused in order.
+            // The MCU returns our buffers; they are simply reused in order.
+            kind if kind & KIND_FREE != 0 => self.ringing |= RING_RESUME,
             _ => {}
         }
     }
 
     /// Act on a Phonet message from the MCU.
-    fn message(&mut self, bytes: Vec<u8>, now: u64) {
-        let resource = bytes.get(3).copied();
-        self.log.push((now, true, bytes));
-        if resource == Some(ALIVE) {
-            self.send(&[MEDIUM, MCU, DEVICE, ALIVE, 0, 4, 0, 0, 0, 0], now);
+    fn message(&mut self, bytes: Vec<u8>, now: u64, sdram: &mut [u8]) {
+        self.log.push((now, true, bytes.clone()));
+        match bytes[..] {
+            [_, _, _, ALIVE, ..] => self.send(&[MEDIUM, MCU, DEVICE, ALIVE, 0, 4, 0, 0, 0, 0], now, sdram),
+            [_, _, _, AUDIO, _, _, object, audio::ENGINE, ref request @ ..] => {
+                if let Some((at, body)) = self.audio.request(request, now, sdram, self.pool.0, MAPPED) {
+                    let [high, low] = (body.len() as u16 + 2).to_be_bytes();
+                    let mut reply = vec![MEDIUM, MCU, DEVICE, AUDIO, high, low, audio::ENGINE, object];
+                    reply.extend(body);
+                    self.later.push((at, reply));
+                }
+            }
+            _ => {}
         }
     }
 
-    /// Queue a Phonet message for the MCU. Only messages that fit in a cell so far.
-    pub fn send(&mut self, bytes: &[u8], now: u64) {
-        assert!(bytes.len() <= 14, "buffered messages are not implemented");
+    /// Queue a Phonet message for the MCU.
+    pub fn send(&mut self, bytes: &[u8], now: u64, sdram: &mut [u8]) {
         self.log.push((now, false, bytes.to_vec()));
         let b = |i: usize| bytes.get(i).copied().unwrap_or(0);
         let w = |i| u32::from_le_bytes([b(i), b(i + 1), b(i + 2), b(i + 3)]);
-        self.outgoing.push_back([w(0), w(4), KIND_INLINE << 24 | w(8) & 0xffff, w(10)]);
-        self.due.get_or_insert(now + LATENCY);
+        let (kind, last) = if bytes.len() <= 14 {
+            (KIND_INLINE, w(10))
+        } else {
+            let at = self.pool.0 + audio::MEMORY + self.next_buffer * BUFFER_SIZE;
+            self.next_buffer = (self.next_buffer + 1) % BUFFERS;
+            sdram[at as usize..][..bytes.len()].copy_from_slice(bytes);
+            (KIND_BUFFER, at)
+        };
+        self.outgoing.push_back([w(0), w(4), kind << 24 | w(8) & 0xffff, last]);
+        self.wake(now + LATENCY);
     }
 
     fn flush(&mut self, ram: &mut [u8]) {
