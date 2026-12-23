@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/bb5-fw", "crates/bb5-core", "crates/bb5-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+bb5-fw = { path = "crates/bb5-fw" }
+bb5-core = { path = "crates/bb5-core" }
+
+[profile.release]
+debug = 1
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+
+# Boot tests execute hundreds of millions of guest instructions.
+[profile.test]
+opt-level = 3

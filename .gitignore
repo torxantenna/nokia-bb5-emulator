@@ -1,0 +1,14 @@
+/target
+/web/pkg
+node_modules/
+# Never commit firmware, phone dumps or anything extracted from them.
+/firmware/
+*.mcusw
+*.ppm_nat
+*.image_n_attus
+*.zip
+*.exe
+*.bin
+!crates/bb5-core/tests/data/*.bin
+*.overlay
+/out/
