@@ -20,13 +20,26 @@
     <h1>Nokia 6555</h1>
     <p id="status" role="status">Loading…</p>
     <label class="open">Open firmware zip<input id="file" type="file" accept=".zip"></label>
-    <div id="tools" hidden>
+    <div id="tools" class="buttons" hidden>
       <button id="save">Save phone</button>
       <button id="restart">Restart phone</button>
       <button id="mute"></button>
       <button id="erase">Erase phone</button>
     </div>
-    <p class="small">The firmware and your phone stay in this browser. Nothing is uploaded. The phone is also saved when you leave the page.</p>
+    <div id="card" hidden>
+      <h2>Memory card</h2>
+      <p id="card-state"></p>
+      <ul id="files" hidden></ul>
+      <div class="buttons">
+        <label class="open">Add files<input id="add-files" type="file" multiple></label>
+        <button id="move-card" hidden></button>
+        <button id="new-card">New empty card</button>
+        <label class="open">Open card image<input id="open-card" type="file"></label>
+        <button id="export-card" hidden>Save card image</button>
+      </div>
+      <p class="small">The phone looks for a card only when it starts, so each change starts it again. Select a file to save it on this computer.</p>
+    </div>
+    <p class="small">The firmware, your phone and its card stay in this browser. Nothing is uploaded. The phone is also saved when you leave the page.</p>
     <h2>Outer display</h2>
     <canvas id="outer" width="128" height="160" aria-label="Outer display"></canvas>
     <h2>Keyboard</h2>

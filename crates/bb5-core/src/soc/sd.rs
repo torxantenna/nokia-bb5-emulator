@@ -75,6 +75,17 @@ impl Card {
         self.chunks.get(chunk as usize)?.as_deref()
     }
 
+    /// A number that stands for the size and contents.
+    pub fn fingerprint(&self) -> u64 {
+        let mix = |hash: u64, v: u64| (hash ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+        let used = self.chunks.iter().enumerate().filter_map(|(i, c)| Some((i, c.as_ref()?)));
+        // Whether a chunk of zeros takes memory makes no difference.
+        let used = used.filter(|(_, c)| c.iter().any(|b| *b != 0));
+        used.fold(mix(0, self.bytes()), |hash, (i, c)| {
+            c.chunks_exact(8).fold(mix(hash, i as u64), |hash, v| mix(hash, u64::from_le_bytes(v.try_into().unwrap())))
+        })
+    }
+
     /// Chunks written since the last call.
     pub fn take_changed(&mut self) -> BTreeSet<u32> {
         std::mem::take(&mut self.changed)
@@ -375,6 +386,19 @@ fn description(card: &Card) -> [u32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprints_follow_contents() {
+        let mut card = Card::new(4 << 20).unwrap();
+        let empty = card.fingerprint();
+        card.write(CHUNK as u64 + 5, &[7]);
+        let one = card.fingerprint();
+        card.write(CHUNK as u64 + 5, &[0]);
+        assert!(one != empty && card.fingerprint() == empty);
+        card.write(5, &[7]);
+        assert!(card.fingerprint() != one, "the place counts too");
+        assert!(Card::new(8 << 20).unwrap().fingerprint() != empty);
+    }
 
     #[test]
     fn sizes_survive_the_trip_through_the_description() {

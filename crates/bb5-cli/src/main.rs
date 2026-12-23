@@ -17,10 +17,12 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
                    [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
-                   [--card FILE] [--card-log] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
+                   [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
+                   [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
+--card-out and --card-in move the card while the phone runs, which it does not notice.
 --save writes the whole phone at the end of the run and --load continues from it; --count still counts
 from the start of the phone, not of the run. --shots writes the main display at a given time.
 --profile samples the call chain every millisecond, from --after on, and counts the functions in it.
@@ -57,8 +59,8 @@ fn card(args: &[String]) -> Result<(), String> {
         }
         ("add", [from, to @ ..]) if to.len() < 2 => {
             let data = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
-            let to = to.first().map_or_else(|| named(from), |to| to.to_string());
-            bb5_card::add(&mut card, &to, &data, None).map_err(text)?;
+            let to = to.first().map_or_else(|| bb5_card::place(&named(from)), |to| to.to_string());
+            bb5_card::add(&mut card, &to, &data, bb5_card::modified(Path::new(from))).map_err(text)?;
         }
         ("get", [from, to @ ..]) if to.len() < 2 => {
             let data = bb5_card::read(&mut card, from).map_err(|e| format!("{from}: {e}"))?;
@@ -86,6 +88,11 @@ enum Input {
     Pin(usize, bool),
     Key(Key, bool),
     Power(bool),
+    /// Raise an interrupt in a power-management chip.
+    Chip(usize, usize),
+    CardOut,
+    /// Put a card in: this one, or the one taken out.
+    CardIn(Option<bb5_core::soc::sd::Card>),
     /// Write the main display to a file.
     Shot(String),
     /// Start logging calls to these functions.
@@ -192,6 +199,21 @@ fn run() -> Result<(), String> {
                 let pin = pin.parse().ok().filter(|&p| p < 96).ok_or("bad pin")?;
                 inputs.push((cycles(at)?, Input::Pin(pin, level == "1")));
             }
+            "--chip-interrupt" => {
+                let v = value()?;
+                let (which, at) = v.split_once('@').ok_or("--chip-interrupt CHIP:BIT@SECONDS")?;
+                let (chip, bit) = which.split_once(':').ok_or("--chip-interrupt CHIP:BIT@SECONDS")?;
+                let chip = ["avilma", "betty"].iter().position(|&c| c == chip).ok_or("the chips are avilma and betty")? + 1;
+                let bit = bit.parse().ok().filter(|&b| b < 16).ok_or("bad interrupt")?;
+                inputs.push((cycles(at)?, Input::Chip(chip, bit)));
+            }
+            "--card-out" => inputs.push((cycles(&value()?)?, Input::CardOut)),
+            "--card-in" => {
+                let v = value()?;
+                let (path, at) = v.split_once('@').map_or((None, &v[..]), |(path, at)| (Some(path), at));
+                let other = path.map(|path| bb5_card::open(path.as_ref())).transpose()?;
+                inputs.push((cycles(at)?, Input::CardIn(other)));
+            }
             "--power" => power = cycles(&value()?)?,
             "--key" => {
                 let v = value()?;
@@ -231,12 +253,17 @@ fn run() -> Result<(), String> {
         m.soc.nor.bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     }
     inputs.push((power, Input::Power(false)));
+    let mut saved_card = None;
     if let Some(path) = load {
-        m.load(&std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
+        let then = m.load(&std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
         inputs.retain(|i| i.0 >= m.soc.cycles);
+        saved_card = Some(then);
     }
     if let Some(path) = &card {
         m.soc.attach_card(bb5_card::open(path.as_ref())?);
+    }
+    if saved_card.is_some_and(|then| then != m.card()) {
+        eprintln!("bb5: the memory card is not as it was when the phone was saved, which the phone does not know");
     }
     m.soc.trace.echo = !quiet;
     m.soc.verbose = io && after <= m.soc.cycles;
@@ -253,10 +280,18 @@ fn run() -> Result<(), String> {
     let mut left = count.saturating_sub(m.soc.cycles);
     inputs.sort_by_key(|i| i.0);
     let mut inputs = inputs.into_iter().peekable();
+    let mut pulled = None;
     let stop = loop {
         while let Some((_, input)) = inputs.next_if(|i| i.0 <= m.soc.cycles) {
             match input {
                 Input::Pin(pin, level) => m.soc.set_pin(pin, level),
+                Input::Chip(chip, bit) => m.soc.raise_chip_interrupt(chip, bit),
+                Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),
+                Input::CardIn(other) => {
+                    if let Some(card) = other.or(pulled.take()) {
+                        m.soc.insert_card(Some(card));
+                    }
+                }
                 Input::Key(key, down) => key.set(&mut m, down),
                 Input::Log(calls) => {
                     m.calls = calls;
@@ -306,7 +341,7 @@ fn run() -> Result<(), String> {
             write_ppm(&format!("{prefix}-{name}.ppm"), panel)?;
         }
     }
-    if let (Some(path), Some(card)) = (&card, &mut m.soc.mmc.card) {
+    if let (Some(path), Some(card)) = (&card, m.soc.mmc.card.as_mut().or(pulled.as_mut())) {
         bb5_card::store(path.as_ref(), card)?;
     }
     if let Some(path) = save {

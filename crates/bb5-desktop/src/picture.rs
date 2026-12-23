@@ -67,16 +67,23 @@ impl Picture {
         }
         let mut line = String::new();
         let mut y = MARGIN + OUTER.1 + 16;
-        for word in message.split_whitespace().chain([""]) {
-            if word.is_empty() || line.len() + word.len() + 1 > OUTER.0 / 8 {
-                self.text(SIDE, y, &line);
-                y += 12;
-                line.clear();
+        // A word that is too long, such as a path, goes over several lines.
+        let words = message.split_whitespace().flat_map(|w| {
+            let letters: Vec<char> = w.chars().collect();
+            letters.chunks(OUTER.0 / 8).map(String::from_iter).collect::<Vec<_>>()
+        });
+        for word in words.chain([String::new()]) {
+            if word.is_empty() || line.chars().count() + word.chars().count() + 1 > OUTER.0 / 8 {
+                if !line.is_empty() {
+                    self.text(SIDE, y, &line);
+                    y += 12;
+                    line.clear();
+                }
             }
             if !line.is_empty() {
                 line.push(' ');
             }
-            line.push_str(word);
+            line.push_str(&word);
         }
         self.shown = Some(now);
         true

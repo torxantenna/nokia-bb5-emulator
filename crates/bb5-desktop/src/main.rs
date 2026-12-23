@@ -16,7 +16,8 @@ mod sound {
 }
 
 use bb5_core::controls::{Key, CONTROLS};
-use bb5_core::frontend::{describe, resume, switch_on, Pace, RESTARTED};
+use bb5_core::frontend::{describe, restart_with, resume, switch_on, Pace};
+use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use picture::{Picture, HEIGHT, WIDTH};
@@ -31,10 +32,13 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as Pressed, NamedKey};
 use winit::window::{Window, WindowId};
 
-const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new]
+const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
+
+Drop other files on the window to put them on the phone's memory card; the phone then starts again.
+The card is FIRMWARE.card, next to the firmware, or the card image given with --card.
 
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on";
@@ -65,42 +69,48 @@ fn control(key: &Pressed) -> Option<&'static str> {
 
 struct Phone {
     firmware: PathBuf,
+    /// Where the memory card is kept; there may be none yet.
+    card: PathBuf,
     machine: Machine,
     pace: Pace,
     crashed: bool,
 }
 
 impl Phone {
-    fn open(firmware: &Path, new: bool) -> Result<(Phone, String), String> {
+    fn open(firmware: &Path, new: bool, card: Option<PathBuf>) -> Result<(Phone, String), String> {
         let zip = std::fs::read(firmware).map_err(|e| format!("{}: {e}", firmware.display()))?;
         let package = Package::from_zip(&zip).map_err(|e| e.to_string())?;
         let set = package.select(None).ok_or("this file holds no complete firmware")?;
         let flash = set.flash(64 << 20).map_err(|e| e.to_string())?;
+        // A card that cannot be read is an error, so that nothing ever writes over it.
+        let own = firmware.with_extension("card");
+        let mut inserted = if card.is_some() || own.exists() { Some(bb5_card::open(card.as_ref().unwrap_or(&own))?) } else { None };
+        let card = card.unwrap_or(own);
         let mut note = String::new();
         let mut machine = Machine::new(flash.bytes.clone());
         let saved = std::fs::read(firmware.with_extension("phone")).ok().filter(|_| !new);
         let mut continued = false;
         if let Some(saved) = saved {
-            match resume(&mut machine, &saved) {
-                Ok(was_running) => {
+            match resume(&mut machine, &saved, inserted.take()) {
+                Ok(how) => {
                     continued = true;
-                    if !was_running {
-                        note = RESTARTED.into();
-                    }
+                    note = how.note().into();
                 }
                 Err(e) => {
                     // Keep what could not be read; closing the window would replace it.
                     let aside = firmware.with_extension("unreadable.phone");
                     std::fs::rename(firmware.with_extension("phone"), &aside).map_err(|e| e.to_string())?;
                     note = format!("Saved phone not used ({e}); it is now {}", aside.display());
+                    inserted = machine.soc.mmc.card.take();
                     machine = Machine::new(flash.bytes);
                 }
             }
         }
         if !continued {
+            machine.soc.mmc.card = inserted;
             switch_on(&mut machine);
         }
-        Ok((Phone { firmware: firmware.into(), machine, pace: Pace::default(), crashed: false }, note))
+        Ok((Phone { firmware: firmware.into(), card, machine, pace: Pace::default(), crashed: false }, note))
     }
 
     fn restart(&mut self) {
@@ -109,10 +119,34 @@ impl Phone {
         self.crashed = false;
     }
 
-    fn save(&self) -> Result<(), String> {
+    /// Put files on the card, and start the phone again with it. Returns what to tell the user.
+    fn add(&mut self, files: &[PathBuf]) -> Result<String, String> {
+        let mut card = match self.machine.soc.mmc.card.take() {
+            Some(card) => card,
+            None => bb5_card::blank(bb5_card::DEFAULT_BYTES)?,
+        };
+        let mut problem = String::new();
+        let mut count = 0;
+        for file in files {
+            match copy(&mut card, file) {
+                Ok(()) => count += 1,
+                Err(e) => problem = format!(" Not added: {}: {e}.", file.display()),
+            }
+        }
+        let stored = bb5_card::store(&self.card, &mut card);
+        restart_with(&mut self.machine, Some(card));
+        self.crashed = false;
+        stored?;
+        Ok(format!("{count} {} added to the memory card.{problem} The phone starts again.", if count == 1 { "file" } else { "files" }))
+    }
+
+    fn save(&mut self) -> Result<(), String> {
         // Going back to a crashed phone would be no use.
         if self.crashed {
             return Ok(());
+        }
+        if let Some(card) = &mut self.machine.soc.mmc.card {
+            bb5_card::store(&self.card, card)?;
         }
         // Written aside first, so that a full disk cannot spoil the old one.
         let (to, part) = (self.firmware.with_extension("phone"), self.firmware.with_extension("phone.part"));
@@ -120,11 +154,24 @@ impl Phone {
     }
 }
 
+fn copy(card: &mut Card, file: &Path) -> Result<(), String> {
+    let text = |e: std::io::Error| e.to_string();
+    if std::fs::metadata(file).map_err(text)?.len() > card.bytes() {
+        return Err("larger than the card".into());
+    }
+    let data = std::fs::read(file).map_err(text)?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    bb5_card::add(card, &bb5_card::place(&name), &data, bb5_card::modified(file)).map_err(text)
+}
+
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
 struct App {
     open: Option<PathBuf>,
     new: bool,
+    card: Option<PathBuf>,
+    /// Files dropped on the window, which arrive one at a time.
+    dropped: Vec<PathBuf>,
     phone: Option<Phone>,
     window: Option<(Rc<Window>, Surface)>,
     picture: Picture,
@@ -141,7 +188,7 @@ struct App {
 impl App {
     fn open(&mut self, firmware: &Path, new: bool) {
         self.close();
-        match Phone::open(firmware, new) {
+        match Phone::open(firmware, new, self.card.take()) {
             Ok((phone, note)) => {
                 self.phone = Some(phone);
                 self.message = note;
@@ -151,8 +198,21 @@ impl App {
     }
 
     fn close(&mut self) {
-        if let Some(Err(e)) = self.phone.take().map(|p| p.save()) {
+        if let Some(Err(e)) = self.phone.take().map(|mut p| p.save()) {
             eprintln!("bb5-desktop: the phone was not saved: {e}");
+        }
+    }
+
+    /// A zip is firmware; anything else goes on the card, once there is a phone.
+    fn take_dropped(&mut self) {
+        let files = std::mem::take(&mut self.dropped);
+        let zip = files.iter().find(|f| self.phone.is_none() || f.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")));
+        if let Some(zip) = zip {
+            return self.open(zip, false);
+        }
+        self.release_all();
+        if let Some(phone) = &mut self.phone {
+            self.message = phone.add(&files).unwrap_or_else(|e| e);
         }
     }
 
@@ -229,7 +289,7 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::DroppedFile(file) => self.open(&file, false),
+            WindowEvent::DroppedFile(file) => self.dropped.push(file),
             WindowEvent::ModifiersChanged(m) => self.ctrl = m.state().control_key(),
             WindowEvent::KeyboardInput { event, .. } => {
                 let down = event.state == ElementState::Pressed;
@@ -263,6 +323,9 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if !self.dropped.is_empty() {
+            self.take_dropped();
+        }
         let mut message = &self.message;
         let stopped;
         if let Some(phone) = &mut self.phone {
@@ -309,10 +372,18 @@ fn open_sound() -> Option<sound::Sound> {
 }
 
 fn main() {
-    let (mut open, mut new) = (None, false);
-    for arg in std::env::args_os().skip(1) {
+    let (mut open, mut new, mut card) = (None, false, None);
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--new") => new = true,
+            Some("--card") => {
+                card = args.next().map(PathBuf::from);
+                if card.is_none() {
+                    eprintln!("{USAGE}");
+                    std::process::exit(1);
+                }
+            }
             Some(a) if a.starts_with('-') => {
                 println!("{USAGE}");
                 std::process::exit((a != "--help" && a != "-h") as i32);
@@ -323,6 +394,8 @@ fn main() {
     let mut app = App {
         open,
         new,
+        card,
+        dropped: Vec::new(),
         phone: None,
         window: None,
         picture: Picture::default(),

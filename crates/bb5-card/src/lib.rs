@@ -218,6 +218,46 @@ pub fn space(card: &mut Card) -> io::Result<(u64, u64)> {
     Ok((stats.free_clusters() as u64 * cluster, stats.total_clusters() as u64 * cluster))
 }
 
+/// A date from seconds since 1970, in whatever time zone those are. FAT dates go from 1980 to 2107.
+pub fn date(seconds: i64) -> Option<DateTime> {
+    let (mut day, second) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    let leap = |y: i64| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let mut year = 1970;
+    while (1970..2108).contains(&year) && day >= 365 + leap(year) as i64 {
+        day -= 365 + leap(year) as i64;
+        year += 1;
+    }
+    let months = [31, 28 + leap(year) as i64, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut month = 0;
+    while month < 11 && day >= months[month] {
+        day -= months[month];
+        month += 1;
+    }
+    (1980..2108).contains(&year).then(|| DateTime {
+        date: Date { year: year as u16, month: month as u16 + 1, day: day as u16 + 1 },
+        time: Time { hour: (second / 3600) as u16, min: (second / 60 % 60) as u16, sec: (second % 60) as u16, millis: 0 },
+    })
+}
+
+/// When a file on this computer was last changed, in world time.
+pub fn modified(path: &Path) -> Option<DateTime> {
+    let time = std::fs::metadata(path).ok()?.modified().ok()?;
+    date(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
+}
+
+/// Where a file from the computer goes: a folder for its kind, and a name the card can hold.
+pub fn place(name: &str) -> String {
+    let name = clean_name(name);
+    let kind = name.rsplit_once('.').map_or(String::new(), |(_, kind)| kind.to_lowercase());
+    let folder = match &*kind {
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "wbmp" => "Images/",
+        "mp3" | "aac" | "m4a" | "amr" | "awb" | "wma" | "mid" | "midi" | "wav" => "Music/",
+        "3gp" | "3gpp" | "3g2" | "mp4" => "Videos/",
+        _ => "",
+    };
+    format!("{folder}{name}")
+}
+
 /// Characters that a FAT name cannot hold become underscores.
 pub fn clean_name(name: &str) -> String {
     let name: String = name.chars().map(|c| if c < ' ' || "\\/:*?\"<>|".contains(c) { '_' } else { c }).take(200).collect();
@@ -274,7 +314,7 @@ mod tests {
     fn files_come_back() {
         for mb in [4u64, 16, 17, 64, 128, 256, 1000, 2048] {
             let mut card = blank(mb << 20).unwrap();
-            let data: Vec<u8> = (0..300_000u32).map(|i| (i * i >> 7) as u8).collect();
+            let data: Vec<u8> = (0..300_000u64).map(|i| (i * i >> 7) as u8).collect();
             let date = DateTime { date: Date { year: 2007, month: 10, day: 5 }, time: Time { hour: 9, min: 0, sec: 0, millis: 0 } };
             add(&mut card, "Music/A long name.mp3", &data, Some(date)).unwrap();
             add(&mut card, "Music/A long name.mp3", &data[..200_000], None).unwrap();
@@ -314,6 +354,16 @@ mod tests {
     fn names_are_made_to_fit() {
         assert_eq!(clean_name("a:b/c?.jpg"), "a_b_c_.jpg");
         assert_eq!(clean_name("..."), "file");
+    }
+
+    #[test]
+    fn dates_and_places() {
+        let d = date(1_191_574_861).unwrap();
+        assert_eq!((d.date.year, d.date.month, d.date.day, d.time.hour, d.time.min, d.time.sec), (2007, 10, 5, 9, 1, 1));
+        let d = date(951_868_799).unwrap();
+        assert_eq!((d.date.year, d.date.month, d.date.day, d.time.hour, d.time.sec), (2000, 2, 29, 23, 59));
+        assert!(date(0).is_none() && date(-1).is_none() && date(i64::MAX / 2).is_none());
+        assert_eq!((&*place("A.JPG"), &*place("b.mp3"), &*place("notes")), ("Images/A.JPG", "Music/b.mp3", "notes"));
     }
 
     #[test]

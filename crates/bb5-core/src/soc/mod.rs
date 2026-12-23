@@ -292,6 +292,12 @@ impl Soc {
         self.wires();
     }
 
+    /// Raise an interrupt in a power-management chip, to find out what the firmware does with it.
+    pub fn raise_chip_interrupt(&mut self, chip: usize, bit: usize) {
+        self.cbus.raise(chip, bit);
+        self.wires();
+    }
+
     /// Press or release a keypad key: a matrix number, or `KEYS - 1` for the one on its own line.
     pub fn set_key(&mut self, key: usize, down: bool) {
         if key == KEYS - 1 {
