@@ -11,7 +11,9 @@ const MOUNTING: u8 = 0xc0;
 pub struct Panel {
     pub width: usize,
     pub height: usize,
-    /// 0x00RRGGBB per pixel.
+    /// Columns and rows of controller memory beyond each edge of the glass.
+    margin: (usize, usize),
+    /// 0x00RRGGBB per visible pixel.
     pub pixels: Vec<u32>,
     /// Bumped on every write to frame memory.
     pub changes: u64,
@@ -33,10 +35,11 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(width: usize, height: usize, id: [u8; 3]) -> Self {
+    pub fn new(width: usize, height: usize, margin: (usize, usize), id: [u8; 3]) -> Self {
         Panel {
             width,
             height,
+            margin,
             pixels: vec![0; width * height],
             changes: 0,
             sleeping: true,
@@ -46,7 +49,7 @@ impl Panel {
             inverted: false,
             address_mode: 0,
             pixel_format: 6,
-            window: [[0, width as u16 - 1], [0, height as u16 - 1]],
+            window: [[0, (width + 2 * margin.0) as u16 - 1], [0, (height + 2 * margin.1) as u16 - 1]],
             cursor: (0, 0),
             id,
             command: 0,
@@ -57,7 +60,7 @@ impl Panel {
 
     /// Reset keeps frame memory, as real controllers do.
     pub fn reset(&mut self) {
-        let fresh = Panel::new(self.width, self.height, self.id);
+        let fresh = Panel::new(self.width, self.height, self.margin, self.id);
         let old = std::mem::replace(self, fresh);
         (self.pixels, self.changes, self.unknown) = (old.pixels, old.changes, old.unknown);
     }
@@ -120,11 +123,12 @@ impl Panel {
         }
         let mode = self.address_mode ^ MOUNTING;
         if mode & 0x40 != 0 {
-            px = (self.width - 1).wrapping_sub(px);
+            px = (self.width + 2 * self.margin.0 - 1).wrapping_sub(px);
         }
         if mode & 0x80 != 0 {
-            py = (self.height - 1).wrapping_sub(py);
+            py = (self.height + 2 * self.margin.1 - 1).wrapping_sub(py);
         }
+        (px, py) = (px.wrapping_sub(self.margin.0), py.wrapping_sub(self.margin.1));
         if px < self.width && py < self.height {
             self.pixels[py * self.width + px] = color;
             self.changes += 1;
@@ -172,7 +176,7 @@ impl Panel {
 
 /// The bus controller: a FIFO in front of an 8-bit 8080 bus.
 pub struct Lcd {
-    /// Main 240x320, outer 128x160.
+    /// Main 240x320, outer 128x160 in the middle of 132x162.
     pub panels: [Panel; 2],
     /// Which panels are chip-selected; driven by GenIO.
     pub selected: [bool; 2],
@@ -181,8 +185,6 @@ pub struct Lcd {
     data: bool,
     /// Bus reads still to answer, first byte last.
     replies: Vec<u8>,
-    /// The firmware loads a 32-entry bit permutation that amounts to a byte swap.
-    swap: bool,
 }
 
 const TRANSFER_DATA: u32 = 1 << 18;
@@ -194,12 +196,11 @@ impl Default for Lcd {
         Lcd {
             // First ID byte 0x38 is one the firmware lists for both displays; its records for it
             // accept any second and (for the main panel) third byte.
-            panels: [Panel::new(240, 320, [0x38, 0x80, 0x00]), Panel::new(128, 160, [0x38, 0x80, 0x59])],
+            panels: [Panel::new(240, 320, (0, 0), [0x38, 0x80, 0x00]), Panel::new(128, 160, (2, 1), [0x38, 0x80, 0x59])],
             selected: [false; 2],
             left: 0,
             data: false,
             replies: Vec::new(),
-            swap: false,
         }
     }
 }
@@ -230,14 +231,10 @@ impl Lcd {
                     self.replies.push(0);
                 }
             }
-            0x08 if v & 2 != 0 => {
-                self.left = 0;
-                self.swap = false;
-            }
+            0x08 if v & 2 != 0 => self.left = 0,
             0x08 => {}
             0x10 => {
-                let bytes = if self.swap { v.to_be_bytes() } else { v.to_le_bytes() };
-                for b in bytes {
+                for b in v.to_le_bytes() {
                     if self.left == 0 {
                         break;
                     }
@@ -245,7 +242,10 @@ impl Lcd {
                     self.send(b);
                 }
             }
-            0x14 => self.swap = true,
+            // A 32-entry bit permutation for bulk transfers. The firmware always loads the same
+            // byte swap, and its frame buffers hold R, G, B in memory order, so the swap must only
+            // undo the controller's own word order.
+            0x14 => {}
             _ => return false,
         }
         true
