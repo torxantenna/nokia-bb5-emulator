@@ -10,3 +10,4 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 bb5-fw.workspace = true
 bb5-core.workspace = true
+bb5-card.workspace = true

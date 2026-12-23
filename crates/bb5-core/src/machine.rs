@@ -90,9 +90,12 @@ impl Machine {
         state::pack(&plain)
     }
 
-    /// Give a new phone the flash contents of an earlier one.
+    /// Give a new phone the flash contents of an earlier one: from `save_flash`, or from `save` of
+    /// this or an earlier version of the emulator.
     pub fn load_flash(&mut self, saved: &[u8]) -> Result<(), state::Error> {
-        self.soc.nor.load(&mut &state::unpack(saved)?[..])
+        self.soc.nor.load(&mut &state::unpack_flash(saved)?[..])?;
+        self.soc.nor.reset();
+        Ok(())
     }
 
     /// Switch the phone on again. Hold the power key for about a second, as with a new phone.

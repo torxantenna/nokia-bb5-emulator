@@ -227,7 +227,8 @@ pub extern "C" fn save() {
     })
 }
 
-/// Load what `save` made into a phone fresh from `start`. Returns 1, or 0 with a message.
+/// Load what `save` made into a phone fresh from `start`. Returns 1 if it goes on, 2 with a message
+/// if it had to be switched on again, or 0 with a message if it could not be used.
 ///
 /// # Safety
 /// See `take`.
@@ -236,8 +237,12 @@ pub unsafe extern "C" fn load(at: *mut u8, length: usize) -> u32 {
     let saved = take(at, length);
     with(|m| {
         let Some(machine) = &mut m.machine else { return 0 };
-        match machine.load(&saved) {
-            Ok(()) => 1,
+        match frontend::resume(machine, &saved) {
+            Ok(true) => 1,
+            Ok(false) => {
+                m.output = frontend::RESTARTED.into();
+                2
+            }
             Err(e) => {
                 m.output = e.to_string().into_bytes();
                 0
