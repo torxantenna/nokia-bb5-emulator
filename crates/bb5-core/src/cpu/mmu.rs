@@ -33,6 +33,8 @@ pub struct Mmu {
     tcm: [u32; 2],
     tlb: Box<[Entry]>,
     fetch_page: [Entry; 2],
+    /// Instructions already in the pipeline when the MMU was switched on; they keep their old address.
+    prefetched: u8,
 }
 
 impl Default for Mmu {
@@ -50,6 +52,7 @@ impl Default for Mmu {
             tcm: [0; 2],
             tlb: vec![EMPTY; ENTRIES].into(),
             fetch_page: [EMPTY; 2],
+            prefetched: 0,
         }
     }
 }
@@ -92,6 +95,10 @@ impl Mmu {
         let hit = self.fetch_page[slot];
         if hit.page == va >> 10 {
             return Ok(hit.base | va & 0x3ff);
+        }
+        if self.prefetched > 0 {
+            self.prefetched -= 1;
+            return Ok(va);
         }
         let base = self
             .translate(bus, va & !0x3ff, false, privileged)
@@ -198,6 +205,7 @@ impl Mmu {
     pub(super) fn write(&mut self, crn: u32, op1: u32, crm: u32, op2: u32, v: u32) -> Option<bool> {
         match (crn, op1, crm, op2) {
             (1, 0, _, _) => {
+                self.prefetched = if v & !self.control & M != 0 { 2 } else { 0 };
                 self.control = v & 0xf3ff | 0x0005_0078;
                 self.flush();
             }

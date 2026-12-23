@@ -1,5 +1,5 @@
 use crate::cpu::{Cpu, Exception};
-use crate::hle::Hle;
+use crate::hle::{Hle, ROM_ENTRY};
 use crate::soc::Soc;
 
 /// Why `run` returned.
@@ -50,11 +50,29 @@ impl Machine {
         }
     }
 
-    pub fn run(&mut self, instructions: u64) -> Stop {
-        let end = self.cpu.instructions + instructions;
-        while self.cpu.instructions < end {
+    /// Run for a span of virtual time; an instruction takes one cycle.
+    pub fn run(&mut self, cycles: u64) -> Stop {
+        let end = self.soc.cycles + cycles;
+        while self.soc.cycles < end {
+            if self.soc.cycles >= self.soc.next_event {
+                self.soc.tick();
+            }
+            let [irq, fiq] = self.soc.intc.lines;
+            if irq || fiq {
+                self.cpu.halted = false;
+                if fiq && self.cpu.fiq_enabled() {
+                    self.cpu.fast_interrupt();
+                } else if irq && self.cpu.irq_enabled() {
+                    self.cpu.interrupt();
+                }
+            }
+            if self.cpu.halted {
+                self.soc.cycles = self.soc.next_event.min(end);
+                continue;
+            }
             let at = self.cpu.pc;
-            if at >= 0xffff_0000 && !self.cpu.mmu.enabled() && !self.hle.rom_call(&mut self.cpu) {
+            let in_rom = at == ROM_ENTRY || at >= 0xffff_0000 && !self.cpu.mmu.enabled();
+            if in_rom && !self.hle.rom_call(&mut self.cpu, &mut self.soc) {
                 return Stop::UnknownRom(at);
             }
             let at = self.cpu.pc;

@@ -97,6 +97,9 @@ fn run() -> Result<(), String> {
     }
     if report {
         println!("replaced behaviour: {:?}", m.hle.used);
+        println!("secure services: {:x?}", m.hle.services);
+        println!("interrupts taken: {:x?}", m.soc.intc.taken.iter().enumerate().filter(|(_, n)| **n > 0).collect::<Vec<_>>());
+        println!("interrupts enabled {:x?}, blocked {:x?}, gate {:x?}", m.soc.intc.enabled(), m.soc.intc.blocked(), m.soc.intc.read(0x90));
         println!("unmodelled registers:");
         for (a, t) in &m.soc.unmodelled {
             println!("  {a:08x} reads {:<8} writes {:<6} last write {:08x} pc {:08x}..{:08x}", t.reads, t.writes, t.last_write, t.first_pc, t.last_pc);
