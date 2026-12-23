@@ -13,7 +13,7 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x20030700 | CBUS to AVILMA (address 1) and BETTY (2) | NOLO; frame format as in Nokia's internet tablets |
 | 0x20031c00 | GenIO, three groups of 32 pins | Self-tests, keypad driver |
 | 0x20032200 | I2C, as in OMAP | Driver |
-| 0x20032700 | MMC/SD, as in OMAP1 | Driver |
+| 0x20032700 | MMC/SD, as in OMAP1; data goes by DMA | Driver `f03e9e70`-`f03ea640` |
 | 0x20032d14 | Reset request: 2 or 4 | Reset function `f0118c2c` |
 | 0x20032d18 | DSP reset release, bit 0 | DSP start |
 | 0x20032d20, d40, d80 | Clock generators; bit 0 means locked | NOLO waits for it |
@@ -22,7 +22,7 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x20040204-27f | Semaphores shared with the DSP; reading takes one | Lock code |
 | 0x20040284, 288 | Doorbells between MCU and DSP | Mailbox code |
 | 0x20040480 | Sleep clock counter | Timekeeping |
-| 0x20040780 | DMA, channel n at +0x480 + 0x400 n | Display and flash transfers |
+| 0x20040780 | DMA, channel n at +0x480 + 0x400 n | Display, flash and memory card transfers |
 | 0x20042400 | Ring DMA, four channels | Serial streams |
 | 0x20100000 | XTI trace; each 4 KB page is a channel, page 0xfd ends a message | Trace functions |
 | 0x40000000 | Interrupt controller: IRQ, FIQ at +0x40, master gates at +0x80 | Dispatcher `f02b7d64` |
@@ -33,7 +33,7 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 |---|---|---|
 | 0xc0000000 | 0x00000000 | Flash |
 | 0xd8000000 | 0x10200000 | Data |
-| 0xe0800000 | 0x10140000 | Pool shared with the DSP |
+| 0xe0800000 | 0x10140000 | Pool shared with the DSP, which has it at 0x140000; messages carry the DSP's addresses, and `f0127ba4` refuses others |
 | 0xe1000000 | 0x101d2000 | |
 | 0xf0000000 | 0x00040000 | Program; the main image is at 0xf0100000 |
 | 0xfe000000 | 0x11ff9000 | Flash driver and other fast code |

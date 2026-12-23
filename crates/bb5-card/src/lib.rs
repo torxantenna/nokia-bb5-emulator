@@ -314,7 +314,7 @@ mod tests {
     fn files_come_back() {
         for mb in [4u64, 16, 17, 64, 128, 256, 1000, 2048] {
             let mut card = blank(mb << 20).unwrap();
-            let data: Vec<u8> = (0..300_000u64).map(|i| (i * i >> 7) as u8).collect();
+            let data: Vec<u8> = (0..300_000u64).map(|i| ((i * i) >> 7) as u8).collect();
             let date = DateTime { date: Date { year: 2007, month: 10, day: 5 }, time: Time { hour: 9, min: 0, sec: 0, millis: 0 } };
             add(&mut card, "Music/A long name.mp3", &data, Some(date)).unwrap();
             add(&mut card, "Music/A long name.mp3", &data[..200_000], None).unwrap();
