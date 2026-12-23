@@ -165,6 +165,10 @@ impl Soc {
             self.dsp.run(self.cycles, &mut self.iram, &mut self.sdram);
             self.dsp_changed();
         }
+        if self.cbus.due.is_some_and(|due| self.cycles >= due) {
+            self.cbus.run(self.cycles);
+            self.wires();
+        }
         self.schedule();
     }
 
@@ -174,6 +178,34 @@ impl Soc {
             self.intc.set_level(dsp::FIRST_SOURCE + bit, self.dsp.ringing() >> bit & 1 != 0);
         }
         self.schedule();
+    }
+
+    /// Carry the lines between the baseband and the power-management chips, then pass GenIO's
+    /// interrupt requests on. The loopback paths are what the firmware's self-tests
+    /// (ST_EAR_DATA_LOOP, ST_SIM_CLK_LOOP, ST_SIM_IO_CTRL_LOOP, ST_SLEEP_X_LOOP) switch on.
+    fn wires(&mut self) {
+        use gpio::{back, out};
+        let avilma = &self.cbus.chip[cbus::AVILMA];
+        let betty = &self.cbus.chip[cbus::BETTY];
+        let line = |bit| self.gpio.serial_line(bit);
+        let audio_loop = avilma[0x19] & 1 << 13 != 0 && avilma[0x18] & 1 << 4 != 0;
+        let mic = audio_loop
+            && match avilma[0x18] >> 5 & 7 {
+                0 => line(out::EAR_DATA_B),
+                4 => line(out::EAR_DATA_A),
+                _ => false,
+            };
+        let digital_loop = avilma[0x0e] & 1 << 13 != 0;
+        let sim = digital_loop && line(out::SIM_IO_CONTROL) && line(out::SIM_CLOCK);
+        let sleep = digital_loop && betty[0x07] & 1 << 4 != 0 && line(out::SLEEP_X);
+        self.gpio.set_input(back::MIC_DATA, mic);
+        self.gpio.set_input(back::SIM_DATA, sim);
+        self.gpio.set_input(back::SLEEP_CLOCK, sleep);
+        self.gpio.set_input(gpio::AVILMA_IRQ, self.cbus.interrupt(cbus::AVILMA));
+        self.gpio.set_input(gpio::BETTY_IRQ, self.cbus.interrupt(cbus::BETTY));
+        for source in gpio::SOURCES {
+            self.intc.set_level(source, self.gpio.requesting(source));
+        }
     }
 
     fn transfer(&mut self, channel: usize, t: dma::Transfer) {
@@ -210,6 +242,7 @@ impl Soc {
             .map(|t| t.due())
             .chain(self.dma.channels.iter().filter_map(|c| c.done))
             .chain(self.dsp.due)
+            .chain(self.cbus.due)
             .min()
             .unwrap();
     }
@@ -240,6 +273,7 @@ impl Soc {
                 if !self.gpio.driven(LCD_RESET) {
                     self.lcd.panels.iter_mut().for_each(|p| p.reset());
                 }
+                self.wires();
                 done
             }
             0x2003_2700..=0x2003_277f => self.mmc.write(pa - 0x2003_2700, v),
@@ -311,7 +345,11 @@ impl Soc {
         }
         match pa {
             0x2010_0000..=0x201f_ffff => self.trace.write(pa & 0xf_ffff, v, size),
-            0x2003_0700..=0x2003_07ff => self.cbus.write(pa & 0xff, v),
+            0x2003_0700..=0x2003_07ff => {
+                self.cbus.write(pa & 0xff, v, self.cycles);
+                self.wires();
+                self.schedule();
+            }
             0x2003_2d20 | 0x2003_2d40 | 0x2003_2d80 => {
                 self.registers.insert(pa, v);
             }
