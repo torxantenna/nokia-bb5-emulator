@@ -275,6 +275,11 @@ impl Cpu {
         Ok(())
     }
 
+    /// Physical address a privileged read of `va` would use.
+    pub fn physical<B: Bus>(&mut self, bus: &mut B, va: u32) -> Option<u32> {
+        self.mmu.data(bus, va, false, true).ok()
+    }
+
     /// Side-effect-free virtual read for debuggers; only for RAM and flash addresses.
     pub fn peek32<B: Bus>(&mut self, bus: &mut B, va: u32) -> Option<u32> {
         let pa = self.mmu.data(bus, va & !3, false, true).ok()?;

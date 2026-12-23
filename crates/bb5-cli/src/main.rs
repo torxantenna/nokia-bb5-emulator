@@ -120,6 +120,7 @@ fn run() -> Result<(), String> {
         println!("likely callers, innermost first: {}", callers(&mut m).join(" "));
     }
     for (at, words) in dumps {
+        println!("{at:08x} is physical {:08x?}", m.cpu.physical(&mut m.soc, at));
         for i in 0..words {
             let a = at + i * 4;
             if i % 8 == 0 {
@@ -135,6 +136,9 @@ fn run() -> Result<(), String> {
     if report {
         println!("replaced behaviour: {:?}", m.hle.used);
         println!("secure services: {:x?}", m.hle.services);
+        for (at, from_mcu, bytes) in &m.soc.dsp.log {
+            println!("  {:8.3} s {} {bytes:02x?}", *at as f64 / bb5_core::soc::timer::CPU_HZ as f64, if *from_mcu { "to DSP  " } else { "from DSP" });
+        }
         println!("I2C addresses without a device: {:x?}", m.soc.i2c.probed);
         println!("interrupts taken: {:x?}", m.soc.intc.taken.iter().enumerate().filter(|(_, n)| **n > 0).collect::<Vec<_>>());
         println!("interrupts enabled {:x?}, blocked {:x?}, gate {:x?}", m.soc.intc.enabled(), m.soc.intc.blocked(), m.soc.intc.read(0x90));
