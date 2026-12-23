@@ -1,5 +1,7 @@
 //! Samsung 64 MB x16 NOR (manufacturer 0xEC, device 0x220C) with the AMD-style command set.
 
+use crate::state::{hash, read, Error, State, HASH_START};
+
 const MANUFACTURER: u16 = 0x00ec;
 const DEVICE: u16 = 0x220c;
 const BLOCK: usize = 0x2_0000;
@@ -11,7 +13,7 @@ const BUSY: u16 = 0x08;
 const TOGGLE: u16 = 0x44;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum State {
+enum Mode {
     Array,
     Unlock1,
     Unlock2,
@@ -21,12 +23,13 @@ enum State {
     EraseSetup,
     EraseUnlock1,
     EraseUnlock2,
-    BufferCount { sector: usize },
+    BufferCount,
     BufferData { left: u32 },
     BufferConfirm,
 }
 
 /// A block erase in progress. The block already reads as erased underneath.
+#[derive(Default)]
 struct Erase {
     block: usize,
     until: u64,
@@ -38,7 +41,7 @@ struct Erase {
 pub struct Nor {
     pub bytes: Vec<u8>,
     erasing: Option<Erase>,
-    state: State,
+    mode: Mode,
     /// Blocks changed since the image was loaded, for the save overlay.
     pub dirty: std::collections::BTreeSet<u32>,
     /// Commands no state understood: (address, value, state).
@@ -47,13 +50,13 @@ pub struct Nor {
 
 impl Nor {
     pub fn new(bytes: Vec<u8>) -> Self {
-        Nor { bytes, erasing: None, state: State::Array, dirty: Default::default(), unknown: Vec::new() }
+        Nor { bytes, erasing: None, mode: Mode::Array, dirty: Default::default(), unknown: Vec::new() }
     }
 
     /// Whether plain reads return the array everywhere.
     #[inline]
     pub fn is_array(&self) -> bool {
-        self.erasing.is_none() && !matches!(self.state, State::Identify | State::Cfi)
+        self.erasing.is_none() && !matches!(self.mode, Mode::Identify | Mode::Cfi)
     }
 
     /// Read while in a special state.
@@ -69,14 +72,20 @@ impl Nor {
         v >> ((at & 3) * 8)
     }
 
+    /// Hash of the whole chip except these blocks.
+    fn fingerprint(&self, except: &std::collections::BTreeSet<u32>) -> u64 {
+        let blocks = self.bytes.chunks(BLOCK).enumerate().filter(|(i, _)| !except.contains(&(*i as u32)));
+        blocks.fold(hash(HASH_START, &(self.bytes.len() as u64).to_le_bytes()), |h, (_, b)| hash(h, b))
+    }
+
     fn half(&self, at: u32) -> u16 {
-        match self.state {
-            State::Identify => match at >> 1 & 0xff {
+        match self.mode {
+            Mode::Identify => match at >> 1 & 0xff {
                 0 => MANUFACTURER,
                 1 => DEVICE,
                 _ => 0,
             },
-            State::Cfi => 0,
+            Mode::Cfi => 0,
             _ => match &self.erasing {
                 Some(e) if e.suspended.is_none() && at as usize / BLOCK == e.block => {
                     BUSY | e.toggle
@@ -118,15 +127,15 @@ impl Nor {
     }
 
     fn command(&mut self, at: u32, v: u16, now: u64) {
-        use State::*;
+        use Mode::*;
         let cell = at >> 1 & 0xfff;
         let low = v & 0xff;
-        self.state = match (self.state, low) {
+        self.mode = match (self.mode, low) {
             (Program, _) => {
                 self.program(at as usize, v);
                 Array
             }
-            (BufferCount { .. }, _) => BufferData { left: v as u32 + 1 },
+            (BufferCount, _) => BufferData { left: v as u32 + 1 },
             (BufferData { left }, _) => {
                 self.program(at as usize, v);
                 if left > 1 {
@@ -164,7 +173,7 @@ impl Nor {
             (Unlock2, 0x90) => Identify,
             (Unlock2, 0xa0) => Program,
             (Unlock2, 0x80) => EraseSetup,
-            (Unlock2, 0x25) => BufferCount { sector: at as usize },
+            (Unlock2, 0x25) => BufferCount,
             // Block lock and unlock; protection is not modelled.
             (Array, 0x60) => Array,
             // The burst configuration is carried by the address; reads behave the same.
@@ -179,9 +188,93 @@ impl Nor {
     }
 }
 
+impl State for Mode {
+    fn save(&self, out: &mut Vec<u8>) {
+        use Mode::*;
+        let (kind, detail) = match *self {
+            Array => (0, 0),
+            Unlock1 => (1, 0),
+            Unlock2 => (2, 0),
+            Identify => (3, 0),
+            Cfi => (4, 0),
+            Program => (5, 0),
+            EraseSetup => (6, 0),
+            EraseUnlock1 => (7, 0),
+            EraseUnlock2 => (8, 0),
+            BufferCount => (9, 0),
+            BufferData { left } => (10, left),
+            BufferConfirm => (11, 0),
+        };
+        (kind, detail).save(out);
+    }
+    fn load(&mut self, from: &mut &[u8]) -> Result<(), Error> {
+        use Mode::*;
+        let (kind, left) = read::<(u32, u32)>(from)?;
+        let plain = [Array, Unlock1, Unlock2, Identify, Cfi, Program, EraseSetup, EraseUnlock1, EraseUnlock2, BufferCount];
+        *self = match kind {
+            10 => BufferData { left },
+            11 => BufferConfirm,
+            _ => *plain.get(kind as usize).ok_or(Error::Damaged)?,
+        };
+        Ok(())
+    }
+}
+crate::state::state!(Erase { block, until, suspended, toggle });
+
+/// Only the blocks that differ from the firmware are saved, with a hash of the others.
+impl State for Nor {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.fingerprint(&self.dirty).save(out);
+        self.dirty.len().save(out);
+        for &block in &self.dirty {
+            block.save(out);
+            out.extend(&self.bytes[block as usize * BLOCK..][..BLOCK]);
+        }
+        self.erasing.save(out);
+        self.mode.save(out);
+    }
+    fn load(&mut self, from: &mut &[u8]) -> Result<(), Error> {
+        let fingerprint: u64 = read(from)?;
+        let mut blocks = std::collections::BTreeMap::new();
+        for _ in 0..read::<usize>(from)? {
+            let block: u32 = read(from)?;
+            if (block as usize + 1) * BLOCK > self.bytes.len() || from.len() < BLOCK {
+                return Err(Error::Damaged);
+            }
+            let (bytes, rest) = from.split_at(BLOCK);
+            blocks.insert(block, bytes);
+            *from = rest;
+        }
+        let dirty = blocks.keys().copied().collect();
+        if self.fingerprint(&dirty) != fingerprint {
+            return Err(Error::Firmware);
+        }
+        for (block, bytes) in blocks {
+            self.bytes[block as usize * BLOCK..][..BLOCK].copy_from_slice(bytes);
+        }
+        self.dirty = dirty;
+        self.erasing.load(from)?;
+        self.mode.load(from)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saves_changes_and_refuses_other_firmware() {
+        let mut nor = Nor::new(vec![0xf0; 4 * BLOCK]);
+        nor.program(BLOCK + 2, 0x1234);
+        let mut saved = Vec::new();
+        nor.save(&mut saved);
+        assert!(saved.len() < 2 * BLOCK);
+        let mut fresh = Nor::new(vec![0xf0; 4 * BLOCK]);
+        fresh.load(&mut &saved[..]).unwrap();
+        assert!(fresh.bytes == nor.bytes && fresh.dirty == nor.dirty);
+        let mut other = Nor::new(vec![0xf1; 4 * BLOCK]);
+        assert_eq!(other.load(&mut &saved[..]), Err(Error::Firmware));
+    }
 
     #[test]
     fn erase_reports_busy_can_be_suspended_and_finishes() {

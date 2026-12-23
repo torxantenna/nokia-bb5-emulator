@@ -1,5 +1,6 @@
 //! Headless runner: boots the firmware, prints its trace output and reports what is unmodelled.
 
+use bb5_core::soc::lcd::Panel;
 use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
@@ -12,8 +13,11 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
                    [--key NUMBER@SECONDS]... [--sound FILE.wav] [--profile]
+                   [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a keypad key.
+--save writes the whole phone at the end of the run and --load continues from it; --count still counts
+from the start of the phone, not of the run. --shots writes the main display at a given time.
 --profile samples the call chain every millisecond, from --after on, and counts the functions in it.
 --calls logs calls to functions, from --after on; --call-memory adds what their arguments point to.";
 
@@ -32,6 +36,8 @@ enum Input {
     Pin(usize, bool),
     Key(usize, bool),
     Power(bool),
+    /// Write the main display to a file.
+    Shot(String),
     /// Start logging calls to these functions.
     Log(Vec<u32>),
 }
@@ -48,6 +54,12 @@ fn wav(samples: &[[i16; 2]]) -> Vec<u8> {
     out.extend(size.to_le_bytes());
     out.extend(samples.iter().flatten().flat_map(|s| s.to_le_bytes()));
     out
+}
+
+fn write_ppm(path: &str, panel: &Panel) -> Result<(), String> {
+    let mut ppm = format!("P6 {} {} 255\n", panel.width, panel.height).into_bytes();
+    ppm.extend(panel.pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+    std::fs::write(path, ppm).map_err(|e| format!("{path}: {e}"))
 }
 
 /// Virtual time in cycles.
@@ -87,7 +99,7 @@ fn run() -> Result<(), String> {
     let mut after = 0;
     let (mut calls, mut call_memory, mut until) = (vec![], false, None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
-    let mut sound = None;
+    let (mut sound, mut load, mut save) = (None, None, None);
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -131,6 +143,13 @@ fn run() -> Result<(), String> {
             "--until-color" => until = Some(hex(&value()?)?),
             "--flash" => flash_in = Some(value()?),
             "--save-flash" => flash_out = Some(value()?),
+            "--load" => load = Some(value()?),
+            "--save" => save = Some(value()?),
+            "--shots" => {
+                let v = value()?;
+                let (path, at) = v.split_once('@').ok_or("--shots PREFIX@SECONDS")?;
+                inputs.push((cycles(at)?, Input::Shot(format!("{path}-main.ppm"))));
+            }
             "--profile" => profile = Some(Default::default()),
             "--sound" => sound = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
@@ -147,8 +166,13 @@ fn run() -> Result<(), String> {
     if let Some(path) = flash_in {
         m.soc.nor.bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     }
+    inputs.push((power, Input::Power(false)));
+    if let Some(path) = load {
+        m.load(&std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
+        inputs.retain(|i| i.0 >= m.soc.cycles);
+    }
     m.soc.trace.echo = !quiet;
-    m.soc.verbose = io && after == 0;
+    m.soc.verbose = io && after <= m.soc.cycles;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));
@@ -156,9 +180,9 @@ fn run() -> Result<(), String> {
     m.watches = watches;
 
     let start = std::time::Instant::now();
+    let already = m.cpu.instructions;
     // In slices, so that polling an unmodelled register can end the run early.
-    let mut left = count;
-    inputs.push((power, Input::Power(false)));
+    let mut left = count.saturating_sub(m.soc.cycles);
     inputs.sort_by_key(|i| i.0);
     let mut inputs = inputs.into_iter().peekable();
     let stop = loop {
@@ -170,6 +194,7 @@ fn run() -> Result<(), String> {
                     m.calls = calls;
                     m.soc.verbose = io;
                 }
+                Input::Shot(path) => write_ppm(&path, &m.soc.lcd.panels[0])?,
                 Input::Power(down) => m.soc.set_power_key(down),
             }
         }
@@ -204,17 +229,18 @@ fn run() -> Result<(), String> {
     if let Some(prefix) = screens {
         for (name, panel) in [("main", &m.soc.lcd.panels[0]), ("outer", &m.soc.lcd.panels[1])] {
             println!("{name} display: visible {}, {} changes, unknown commands {:x?}", panel.visible(), panel.changes, panel.unknown);
-            let mut ppm = format!("P6 {} {} 255\n", panel.width, panel.height).into_bytes();
-            ppm.extend(panel.pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
-            std::fs::write(format!("{prefix}-{name}.ppm"), ppm).map_err(|e| e.to_string())?;
+            write_ppm(&format!("{prefix}-{name}.ppm"), panel)?;
         }
+    }
+    if let Some(path) = save {
+        std::fs::write(&path, m.save()).map_err(|e| format!("{path}: {e}"))?;
     }
     if let Some(path) = flash_out {
         std::fs::write(path, &m.soc.nor.bytes).map_err(|e| e.to_string())?;
     }
     let seconds = start.elapsed().as_secs_f64();
     let n = m.cpu.instructions;
-    println!("stopped: {stop:x?} after {n} instructions ({:.0} MIPS)", n as f64 / seconds / 1e6);
+    println!("stopped: {stop:x?} after {n} instructions ({:.0} MIPS)", (n - already) as f64 / seconds / 1e6);
     for row in 0..4 {
         println!("{}", (0..4).map(|i| format!("r{:<2} {:08x}  ", row * 4 + i, m.cpu.r[row * 4 + i])).collect::<String>());
     }

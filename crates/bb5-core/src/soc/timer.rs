@@ -82,6 +82,8 @@ pub fn sleep_clock(cycles: u64) -> u32 {
     (cycles as u128 * SLEEP_HZ as u128 / CPU_HZ as u128) as u32
 }
 
+crate::state::state!(Timer { count, since, armed } skip { hz });
+
 #[cfg(test)]
 mod tests {
     use super::*;

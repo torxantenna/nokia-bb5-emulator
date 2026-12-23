@@ -46,3 +46,5 @@ impl I2c {
         self.regs[1] & self.regs[2] != 0
     }
 }
+
+crate::state::state!(I2c { regs } skip { probed });

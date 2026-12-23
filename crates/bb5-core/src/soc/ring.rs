@@ -26,3 +26,5 @@ impl Ring {
         self.regs.get_mut(offset as usize / 4).map(|r| *r = v).is_some()
     }
 }
+
+crate::state::state!(Ring { regs });

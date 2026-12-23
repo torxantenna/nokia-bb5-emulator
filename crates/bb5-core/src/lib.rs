@@ -5,5 +5,6 @@ pub mod cpu;
 pub mod hle;
 pub mod machine;
 pub mod soc;
+pub mod state;
 
 pub use machine::{Machine, Stop};

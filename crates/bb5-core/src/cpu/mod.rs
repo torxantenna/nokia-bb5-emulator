@@ -365,3 +365,5 @@ impl Cpu {
         self.mmu.write(3, 0, 0, 0, domains);
     }
 }
+
+crate::state::state!(Cpu { r, pc, at, n, z, c, v, q, thumb, control, banked, low_banked, spsr, mmu, halted, instructions } skip { last_exception });

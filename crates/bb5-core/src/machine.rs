@@ -1,6 +1,7 @@
 use crate::cpu::{Bus, Cpu, Exception};
 use crate::hle::{Hle, ROM_ENTRY};
 use crate::soc::Soc;
+use crate::state::{self, State};
 
 /// Why `run` returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,36 @@ impl Machine {
             exceptions: 0,
             log_exceptions: false,
         }
+    }
+
+    /// The whole phone, to continue from later.
+    pub fn save(&self) -> Vec<u8> {
+        let mut plain = Vec::new();
+        self.soc.save(&mut plain);
+        self.cpu.save(&mut plain);
+        state::pack(&plain)
+    }
+
+    /// Continue from a saved state. The phone must be new, with the same firmware; after an error it
+    /// is no longer usable.
+    pub fn load(&mut self, saved: &[u8]) -> Result<(), state::Error> {
+        let plain = state::unpack(saved)?;
+        let from = &mut &plain[..];
+        self.soc.load(from)?;
+        self.cpu.load(from)?;
+        if from.is_empty() { Ok(()) } else { Err(state::Error::Damaged) }
+    }
+
+    /// What the phone has stored in its flash, without the running program.
+    pub fn save_flash(&self) -> Vec<u8> {
+        let mut plain = Vec::new();
+        self.soc.nor.save(&mut plain);
+        state::pack(&plain)
+    }
+
+    /// Give a new phone the flash contents of an earlier one.
+    pub fn load_flash(&mut self, saved: &[u8]) -> Result<(), state::Error> {
+        self.soc.nor.load(&mut &state::unpack(saved)?[..])
     }
 
     /// Run for a span of virtual time; an instruction takes one cycle.
