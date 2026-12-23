@@ -86,6 +86,7 @@ fn mmu_translates_and_reports_faults() {
     // Table at 0x4000: VA 0 -> section 0; VA 0x100000 -> coarse table at 0x8000.
     let (mut cpu, mut ram) = setup(&[
         0xee01_0f10, // MCR p15,0,r0,c1,c0,0: MMU on
+        0xe1a0_0000, 0xe1a0_0000, // two instructions the pipeline already holds
         0xe591_2000, // LDR r2,[r1]
         0xe581_2004, // STR r2,[r1,#4]: read-only for users
         0xe593_4000, // LDR r4,[r3]: unmapped
@@ -98,25 +99,25 @@ fn mmu_translates_and_reports_faults() {
     cpu.r[0] = 1;
     cpu.r[1] = 0x10_0010;
     cpu.r[3] = 0x10_1000;
-    cpu.step(&mut ram);
+    (0..3).for_each(|_| drop(cpu.step(&mut ram)));
     cpu.set_cpsr(USR);
     assert_eq!(cpu.step(&mut ram), None);
     assert_eq!(cpu.r[2], 0x1234);
     assert_eq!(cpu.step(&mut ram), Some(Exception::DataAbort { status: 0x2f, address: 0x10_0014 }));
-    assert_eq!((cpu.mode(), cpu.pc, cpu.r[14]), (ABT, 0x10, 0x1010));
+    assert_eq!((cpu.mode(), cpu.pc, cpu.r[14]), (ABT, 0x10, 0x1018));
     cpu.set_cpsr(USR);
-    cpu.pc = 0x100c;
+    cpu.pc = 0x1014;
     assert_eq!(cpu.step(&mut ram), Some(Exception::DataAbort { status: 0x27, address: 0x10_1000 }));
 }
 
 #[test]
 fn aborted_load_multiple_restores_the_base() {
-    let (mut cpu, mut ram) = setup(&[0xee01_0f10, 0xe8b1_000c]); // MMU on; LDMIA r1!,{r2,r3}
+    let (mut cpu, mut ram) = setup(&[0xee01_0f10, 0xe1a0_0000, 0xe1a0_0000, 0xe8b1_000c]); // MMU on; LDMIA r1!,{r2,r3}
     ram.write32(0x4000, 0xc02 | 1 << 4);
     cpu.mmu_setup(0x4000, 1);
     cpu.r[..4].copy_from_slice(&[1, 0xf_fffc, 5, 6]);
     ram.0.resize(0x10_0000, 0);
-    cpu.step(&mut ram);
+    (0..3).for_each(|_| drop(cpu.step(&mut ram)));
     assert!(matches!(cpu.step(&mut ram), Some(Exception::DataAbort { address: 0x10_0000, .. })));
     assert_eq!(cpu.r[1..4], [0xf_fffc, 5, 6]);
 }

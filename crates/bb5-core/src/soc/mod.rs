@@ -4,7 +4,12 @@
 //! docs/memory-map.md for the evidence behind each block.
 
 pub mod cbus;
+pub mod dma;
+pub mod gpio;
+pub mod intc;
+pub mod lcd;
 pub mod nor;
+pub mod timer;
 pub mod xti;
 
 use crate::cpu::Bus;
@@ -14,6 +19,14 @@ pub const SDRAM_BASE: u32 = 0x1000_0000;
 pub const SDRAM_SIZE: usize = 32 << 20;
 pub const IRAM_BASE: u32 = 0x0800_0000;
 pub const IRAM_SIZE: usize = 64 << 10;
+
+/// GenIO outputs wired to the displays (chip selects active low, shared reset active low).
+const LCD_SELECT: [usize; 2] = [26, 47];
+const LCD_RESET: usize = 55;
+/// Assumed DMA pace, in cycles per byte.
+const DMA_CYCLES: u64 = 4;
+/// Interrupt sources of the two timers.
+const TIMER_SOURCES: [usize; 2] = [0x2c, 0x24];
 
 /// How often and from where an unmodelled register was touched.
 #[derive(Clone, Debug, Default)]
@@ -31,6 +44,16 @@ pub struct Soc {
     pub iram: Vec<u8>,
     pub trace: xti::Xti,
     pub cbus: cbus::Cbus,
+    pub intc: intc::Intc,
+    pub gpio: gpio::Gpio,
+    pub lcd: lcd::Lcd,
+    pub dma: dma::Dma,
+    /// Hardware semaphores shared with the DSP: true while free. Reading takes one.
+    semaphores: [bool; 31],
+    /// Scheduler tick, then the microsecond event timer.
+    pub timers: [timer::Timer; 2],
+    /// Cycle at which `tick` must run next.
+    pub next_event: u64,
     /// RAM contents while the controller is in the wrong mode for the fitted chip.
     parked_sdram: Vec<u8>,
     /// Last value written to registers without specific behaviour.
@@ -82,6 +105,13 @@ impl Soc {
             iram: vec![0; IRAM_SIZE],
             trace: Default::default(),
             cbus: Default::default(),
+            intc: Default::default(),
+            gpio: Default::default(),
+            lcd: Default::default(),
+            dma: Default::default(),
+            semaphores: [false; 31],
+            timers: Default::default(),
+            next_event: u64::MAX,
             parked_sdram: Vec::new(),
             registers: BTreeMap::new(),
             unmodelled: BTreeMap::new(),
@@ -102,6 +132,108 @@ impl Soc {
         self.registers.get(&(pa & !3)).copied().unwrap_or(0)
     }
 
+    /// Run device events that have come due.
+    #[cold]
+    pub fn tick(&mut self) {
+        for (timer, source) in self.timers.iter_mut().zip(TIMER_SOURCES) {
+            if timer.expire(self.cycles) {
+                self.intc.raise(source);
+            }
+        }
+        for c in 0..dma::CHANNELS {
+            if self.dma.finish(c, self.cycles) {
+                self.intc.raise(c);
+            }
+        }
+        self.schedule();
+    }
+
+    fn transfer(&mut self, channel: usize, t: dma::Transfer) {
+        let (mut unit, mut have) = (0u64, 0);
+        let (mut source, mut target) = (t.source, t.target);
+        for _ in 0..t.bytes / t.target_bytes {
+            while have < t.target_bytes {
+                let v = match t.source_bytes {
+                    1 => self.read8(source) as u64,
+                    2 => self.read16(source) as u64,
+                    _ => self.read32(source) as u64,
+                };
+                unit |= v << (have * 8);
+                have += t.source_bytes;
+                source = source.wrapping_add(t.source_step);
+            }
+            match t.target_bytes {
+                1 => self.write8(target, unit as u8),
+                2 => self.write16(target, unit as u16),
+                _ => self.write32(target, unit as u32),
+            }
+            unit >>= t.target_bytes * 8;
+            have -= t.target_bytes;
+            target = target.wrapping_add(t.target_step);
+        }
+        self.dma.channels[channel].done = Some(self.cycles + t.bytes as u64 * DMA_CYCLES);
+        self.schedule();
+    }
+
+    fn schedule(&mut self) {
+        self.next_event = self
+            .timers
+            .iter()
+            .map(|t| t.due())
+            .chain(self.dma.channels.iter().filter_map(|c| c.done))
+            .min()
+            .unwrap();
+    }
+
+    /// Blocks where only some registers are understood; `None` falls back to plain storage.
+    fn modelled_read(&mut self, pa: u32) -> Option<u32> {
+        match pa {
+            0x2002_2200..=0x2002_22ff => self.lcd.read(pa & 0xff),
+            0x2003_1c00..=0x2003_1dff => self.gpio.read(pa & 0x1ff),
+            0x2004_0780..=0x2004_227f => self.dma.read(pa - 0x2004_0780),
+            0x2004_0100..=0x2004_01ff => self.timers[(pa >> 7 & 1) as usize].read(pa & 0x7f, self.cycles),
+            0x2004_0204..=0x2004_027f => Some(std::mem::take(&mut self.semaphores[(pa >> 2 & 31) as usize - 1]) as u32),
+            0x4000_0000..=0x4000_00ff => self.intc.read(pa & 0xff),
+            _ => None,
+        }
+    }
+
+    fn modelled_write(&mut self, pa: u32, v: u32) -> bool {
+        match pa {
+            0x2002_2200..=0x2002_22ff => self.lcd.write(pa & 0xff, v),
+            0x2003_1c00..=0x2003_1dff => {
+                let done = self.gpio.write(pa & 0x1ff, v);
+                self.lcd.selected = LCD_SELECT.map(|pin| !self.gpio.driven(pin));
+                if !self.gpio.driven(LCD_RESET) {
+                    self.lcd.panels.iter_mut().for_each(|p| p.reset());
+                }
+                done
+            }
+            0x2004_0780..=0x2004_227f => {
+                let (known, transfer) = self.dma.write(pa - 0x2004_0780, v);
+                if let Some((channel, t)) = transfer {
+                    if self.verbose {
+                        eprintln!("  dma {channel}: {:08x} -> {:08x}, {} bytes", t.source, t.target, t.bytes);
+                    }
+                    self.transfer(channel, t);
+                }
+                known
+            }
+            0x2004_0100..=0x2004_01ff => {
+                let done = self.timers[(pa >> 7 & 1) as usize].write(pa & 0x7f, v, self.cycles);
+                self.schedule();
+                done
+            }
+            // Start-up writes 1 and a release writes -1; both leave it free.
+            0x2004_0204..=0x2004_027f => {
+                self.semaphores[(pa >> 2 & 31) as usize - 1] = v != 0;
+                true
+            }
+            0x4000_0000..=0x4000_00ff => self.intc.write(pa & 0xff, v),
+            _ => false,
+        }
+    }
+
     #[cold]
     fn device_read(&mut self, pa: u32, size: u32) -> u32 {
         let v = match pa {
@@ -110,10 +242,14 @@ impl Soc {
             0x2003_0300 => 0x0000_2000,
             // PLL control: bit 0 reports lock.
             0x2003_2d20 | 0x2003_2d40 | 0x2003_2d80 => self.stored(pa) | 1,
-            _ => {
-                self.touch(pa).reads += 1;
-                self.stored(pa) >> ((pa & 3) * 8)
-            }
+            0x2004_0490 => timer::sleep_clock(self.cycles),
+            _ => match self.modelled_read(pa) {
+                Some(v) => v,
+                None => {
+                    self.touch(pa).reads += 1;
+                    self.stored(pa) >> ((pa & 3) * 8)
+                }
+            },
         };
         if self.verbose {
             eprintln!("  {:08x}: read{} {pa:08x} -> {v:x}", self.pc, size * 8);
@@ -138,6 +274,9 @@ impl Soc {
             0x2003_2d20 | 0x2003_2d40 | 0x2003_2d80 => {
                 self.registers.insert(pa, v);
             }
+            // Requests a coherent sample of the sleep counter; ours always is.
+            0x2004_0494 => {}
+            _ if self.modelled_write(pa, v) => {}
             _ => {
                 let shift = (pa & 3) * 8;
                 let mask = if size == 4 { u32::MAX } else { ((1 << (size * 8)) - 1) << shift };
