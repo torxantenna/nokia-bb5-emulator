@@ -33,10 +33,11 @@ struct Ring {
     recording: bool,
 }
 
-/// Playback and recording at 48 kHz (stereo and mono), then playback and recording at 8 kHz.
+/// Playback and recording at 48 kHz (stereo and mono, 32 bits a sample), then playback and recording
+/// at 8 kHz (16 bits).
 const RINGS: [Ring; 4] = [
-    Ring { block: 1920, millis: 10, recording: false },
-    Ring { block: 960, millis: 10, recording: true },
+    Ring { block: 1920, millis: 5, recording: false },
+    Ring { block: 960, millis: 5, recording: true },
     Ring { block: 320, millis: 20, recording: false },
     Ring { block: 320, millis: 20, recording: true },
 ];
@@ -169,9 +170,9 @@ impl Audio {
         Audio { position: Default::default(), mixer }
     }
 
-    /// Answer a request, given without its Phonet header. `base` is where the rings start in `sdram`,
-    /// and `mapped` is the address the MCU sees them at. Returns when to reply, and the reply.
-    pub fn request(&mut self, request: &[u8], now: u64, sdram: &mut [u8], base: u32, mapped: u32) -> Option<(u64, Vec<u8>)> {
+    /// Answer a request, given without its Phonet header. `base` is where the rings start in `sdram`;
+    /// the engine wants the DSP's own addresses, which are the same. Returns when to reply, and the reply.
+    pub fn request(&mut self, request: &[u8], now: u64, sdram: &mut [u8], base: u32) -> Option<(u64, Vec<u8>)> {
         let &[stream, kind, ref rest @ ..] = request else { return None };
         let byte = |i: usize| rest.get(i).copied().unwrap_or(0);
         // Zero is a success code; the engine asserts if it gets 1.
@@ -186,7 +187,7 @@ impl Audio {
             }
             INITIALISE => {
                 for i in 0..RINGS.len() as u32 {
-                    reply.extend((mapped + i * MEMORY / 4).to_be_bytes());
+                    reply.extend((base + i * MEMORY / 4).to_be_bytes());
                 }
                 for ring in &RINGS {
                     reply.extend((ring.block * BLOCKS).to_be_bytes());
@@ -211,8 +212,12 @@ impl Audio {
                     }
                 }
                 let to = (from + count * block) % (block * BLOCKS);
-                at = ready.max(now) + count as u64 * millis * CPU_HZ / 1000;
-                self.position[ring] = (to, at);
+                // Playback: ask for the other half as soon as this one starts, so that there is time to
+                // fill it. Recording: these blocks are free to record into again once they are full.
+                let start = ready.max(now);
+                let end = start + count as u64 * millis * CPU_HZ / 1000;
+                at = if recording { end } else { start };
+                self.position[ring] = (to, end);
                 reply.extend(to.to_be_bytes());
             }
             CONNECT => reply.extend([0; 4]),
@@ -224,12 +229,14 @@ impl Audio {
         Some((at, reply))
     }
 
-    /// A 48 kHz block holds all left samples, then all right ones; an 8 kHz one is mono.
+    /// A 48 kHz block holds all left samples, then all right ones, with full scale at 24 bits plus sign;
+    /// an 8 kHz one is mono.
     fn play(&mut self, ring: usize, block: &[u8], when: u64) {
         let sample = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]);
         if ring == 0 {
             let (left, right) = block.split_at(block.len() / 2);
-            self.mixer.add(when, left.chunks_exact(2).zip(right.chunks_exact(2)).map(|(l, r)| [sample(l), sample(r)]));
+            let wide = |b: &[u8]| (i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 9).clamp(-0x8000, 0x7fff) as i16;
+            self.mixer.add(when, left.chunks_exact(4).zip(right.chunks_exact(4)).map(|(l, r)| [wide(l), wide(r)]));
         } else {
             self.mixer.add(when, block.chunks_exact(2).flat_map(|b| [[sample(b); 2]; 6]));
         }
@@ -246,21 +253,21 @@ mod tests {
     fn playback_is_paced_and_kept() {
         let mut audio = Audio::default();
         let mut memory = vec![0; MEMORY as usize];
-        let (_, reply) = audio.request(&[0, INITIALISE, 0, 0], 0, &mut memory, 0, 0x8000_0000).unwrap();
+        let (_, reply) = audio.request(&[0, INITIALISE, 0, 0], 0, &mut memory, 0x8000_0000).unwrap();
         assert_eq!((reply.len(), &reply[4..8], &reply[20..24]), (36, &[0x80, 0, 0, 0][..], &(1920 * BLOCKS).to_be_bytes()[..]));
 
-        memory[0..2].copy_from_slice(&5i16.to_le_bytes());
-        memory[960..962].copy_from_slice(&(-7i16).to_le_bytes());
+        memory[0..4].copy_from_slice(&(5i32 << 9).to_le_bytes());
+        memory[960..964].copy_from_slice(&(-7i32 << 9).to_le_bytes());
         let filled = [0, FILLED, 0, 0, 0, 0, 0, 0, 0, 4];
-        let (first, reply) = audio.request(&filled, 0, &mut memory, 0, 0).unwrap();
-        assert_eq!((first, &reply[4..]), (CPU_HZ / 25, &(4 * 1920u32).to_be_bytes()[..]));
-        // The next half starts when the first ends, and wraps to the start of the ring.
-        let (second, reply) = audio.request(&filled, 10, &mut memory, 0, 0).unwrap();
-        assert_eq!((second, &reply[4..]), (2 * CPU_HZ / 25, &[0; 4][..]));
+        let (first, reply) = audio.request(&filled, 0, &mut memory, 0).unwrap();
+        assert_eq!((first, &reply[4..]), (0, &(4 * 1920u32).to_be_bytes()[..]));
+        // The next half starts when the first ends, 20 ms on, and wraps to the start of the ring.
+        let (second, reply) = audio.request(&filled, 10, &mut memory, 0).unwrap();
+        assert_eq!((second, &reply[4..]), (CPU_HZ / 50, &[0; 4][..]));
         // Heard when the ring gets there, not when it was filled.
         let heard = audio.take(CPU_HZ / 50);
         assert_eq!((heard.len(), heard[0], heard[1]), (960, [5, -7], [0, 0]));
-        assert_eq!(audio.take(second).len(), 8 * 480 - 960);
+        assert_eq!(audio.take(CPU_HZ / 25).len(), 960);
     }
 
     #[test]
@@ -268,7 +275,7 @@ mod tests {
         let mut audio = Audio::default();
         // Key 5: 1336 Hz and 770 Hz.
         let on = [1, TONE, 0, 0xe1, 0x50, 0xf3, 0x14, 0xe0, 0x0c, 0x08, 0, 0, 0, 0, 0, 0, 0xff];
-        assert!(audio.request(&on, 0, &mut [], 0, 0).is_none());
+        assert!(audio.request(&on, 0, &mut [], 0).is_none());
         let heard = audio.take(CPU_HZ / 2);
         let strength = |hz: f32| {
             let (mut re, mut im) = (0.0, 0.0);
@@ -281,7 +288,7 @@ mod tests {
         };
         assert!(strength(1336.0) > 1000.0 && strength(770.0) > 1000.0);
         assert!(strength(1209.0) < 50.0 && strength(852.0) < 50.0);
-        assert!(audio.request(&[1, TONE, 0, 0, 0, 0, 0, 0, 0, 0], CPU_HZ / 2, &mut [], 0, 0).is_none());
+        assert!(audio.request(&[1, TONE, 0, 0, 0, 0, 0, 0, 0, 0], CPU_HZ / 2, &mut [], 0).is_none());
         let after = audio.take(CPU_HZ);
         assert_eq!(after.len(), 24_000);
         assert!(after[..50].iter().any(|s| s[0] != 0) && after[96..].iter().all(|s| s[0] == 0));

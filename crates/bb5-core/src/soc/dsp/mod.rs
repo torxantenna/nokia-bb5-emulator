@@ -48,8 +48,6 @@ const ALIVE: u8 = 0xda;
 /// Audio device; see `audio`.
 const AUDIO: u8 = 0xf3;
 
-/// Where the MCU maps the shared memory (a constant in its memory setup).
-const MAPPED: u32 = 0xe080_0000;
 /// Buffers for messages to the MCU, used in turn, after the audio rings in shared memory.
 const BUFFERS: u32 = 32;
 const BUFFER_SIZE: u32 = 0x200;
@@ -221,7 +219,7 @@ impl Dsp {
         match bytes[..] {
             [_, _, _, ALIVE, ..] => self.send(&[MEDIUM, MCU, DEVICE, ALIVE, 0, 4, 0, 0, 0, 0], now, sdram),
             [_, _, _, AUDIO, _, _, object, audio::ENGINE, ref request @ ..] => {
-                if let Some((at, body)) = self.audio.request(request, now, sdram, self.pool.0, MAPPED) {
+                if let Some((at, body)) = self.audio.request(request, now, sdram, self.pool.0) {
                     let [high, low] = (body.len() as u16 + 2).to_be_bytes();
                     let mut reply = vec![MEDIUM, MCU, DEVICE, AUDIO, high, low, audio::ENGINE, object];
                     reply.extend(body);
