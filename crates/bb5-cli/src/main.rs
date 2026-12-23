@@ -11,9 +11,10 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
                    [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
-                   [--key NUMBER@SECONDS]... [--sound FILE.wav]
+                   [--key NUMBER@SECONDS]... [--sound FILE.wav] [--profile]
 ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a keypad key.
+--profile samples the call chain every millisecond, from --after on, and counts the functions in it.
 --calls logs calls to functions, from --after on; --call-memory adds what their arguments point to.";
 
 fn main() -> ExitCode {
@@ -87,6 +88,7 @@ fn run() -> Result<(), String> {
     let (mut calls, mut call_memory, mut until) = (vec![], false, None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     let mut sound = None;
+    let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
         match a.as_str() {
@@ -129,6 +131,7 @@ fn run() -> Result<(), String> {
             "--until-color" => until = Some(hex(&value()?)?),
             "--flash" => flash_in = Some(value()?),
             "--save-flash" => flash_out = Some(value()?),
+            "--profile" => profile = Some(Default::default()),
             "--sound" => sound = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
             "--screens" => screens = Some(value()?),
@@ -171,11 +174,24 @@ fn run() -> Result<(), String> {
             }
         }
         let to_input = inputs.peek().map_or(u64::MAX, |i| i.0 - m.soc.cycles);
-        let slice = left.min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 });
+        // Off a round number, to not run in step with the firmware's own timers.
+        let resolution = if profile.is_some() && m.soc.cycles >= after { 96_137 } else { u64::MAX };
+        let slice = left.min(resolution).min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 });
         let changes = m.soc.lcd.panels[0].changes;
         let before: std::collections::BTreeMap<u32, u64> = m.soc.unmodelled.iter().map(|(a, t)| (*a, t.reads)).collect();
         let stop = m.run(slice);
         left -= slice;
+        if let Some(counts) = profile.as_mut().filter(|_| resolution != u64::MAX) {
+            let mut chain = if m.cpu.halted { vec!["idle".to_string()] } else { m.callers() };
+            let here = chain[0].clone();
+            chain.sort();
+            chain.dedup();
+            for at in chain {
+                let count = counts.entry(at.clone()).or_default();
+                count.0 += 1;
+                count.1 += (at == here) as u64;
+            }
+        }
         let polled = m.soc.unmodelled.iter().find(|(a, t)| stuck.is_some_and(|n| t.reads - before.get(a).unwrap_or(&0) > n));
         if let Some((a, _)) = polled {
             println!("polling unmodelled register {a:08x}");
@@ -223,6 +239,14 @@ fn run() -> Result<(), String> {
             }
         }
         println!();
+    }
+    if let Some(counts) = profile {
+        let mut counts: Vec<_> = counts.into_iter().collect();
+        counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        println!("samples with this return address on the stack, and in the link register:");
+        for (at, (any, top)) in counts.iter().take(100) {
+            println!("  {at} {any} {top}");
+        }
     }
     if let Some(path) = sound {
         std::fs::write(&path, wav(&m.soc.dsp.take_sound())).map_err(|e| format!("{path}: {e}"))?;

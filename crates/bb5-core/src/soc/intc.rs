@@ -2,7 +2,9 @@
 //!
 //! Three blocks: IRQ (+0x00), FIQ (+0x40) and the two master gates (+0x80). Reading +8 of the IRQ
 //! or FIQ block returns the next pending source and acknowledges it, or all ones when none is left;
-//! the firmware's dispatch loops rely on both.
+//! the firmware's dispatch loops rely on both. With the master gate closed, reading only looks: the
+//! flash driver polls it that way during an erase, to let interrupts in, and must not lose them.
+//! (That the gate makes the difference is inferred.)
 
 /// The firmware rejects source numbers from here up.
 pub const SOURCES: usize = 0xe2;
@@ -78,6 +80,7 @@ impl Intc {
     pub fn read(&mut self, offset: u32) -> Option<u32> {
         Some(match offset {
             0x08 | 0x48 => match self.next(offset == 0x48) {
+                Some(i) if self.gate[(offset == 0x48) as usize] != 0 => i as u32,
                 Some(i) => {
                     self.pending[i] = false;
                     self.taken[i] += 1;
@@ -125,6 +128,18 @@ impl Intc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looking_with_the_gate_closed_keeps_the_event() {
+        let mut c = Intc::default();
+        c.write(0x0c, 0x24);
+        c.write(0x88, 1);
+        c.raise(0x24);
+        assert_eq!((c.read(8), c.lines[0]), (Some(0x24), false));
+        c.write(0x8c, 1);
+        assert!(c.lines[0]);
+        assert_eq!((c.read(8), c.read(8)), (Some(0x24), Some(NONE)));
+    }
 
     #[test]
     fn withdrawn_event_does_not_fire_when_enabled() {
