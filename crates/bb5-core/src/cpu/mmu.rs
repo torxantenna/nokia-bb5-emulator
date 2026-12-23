@@ -13,11 +13,15 @@ const V: u32 = 1 << 13;
 
 #[derive(Clone, Copy)]
 struct Entry {
+    /// Virtual page, with the generation it was cached in above it.
     page: u32,
     base: u32,
     /// Bits: privileged read, privileged write, user read, user write.
     allow: u8,
 }
+/// Generations fit above the 22 bits of a page number; `EMPTY` uses the last one.
+const GENERATION: u32 = 1 << 22;
+const LAST_GENERATION: u32 = u32::MAX - (GENERATION - 1);
 const EMPTY: Entry = Entry { page: u32::MAX, base: 0, allow: 0 };
 
 #[derive(Clone)]
@@ -33,6 +37,7 @@ pub struct Mmu {
     lockdown: [u32; 4],
     tcm: [u32; 2],
     tlb: Box<[Entry]>,
+    generation: u32,
     fetch_page: [Entry; 2],
     /// Instructions already in the pipeline when the MMU was switched on; they keep their old address.
     prefetched: u8,
@@ -52,6 +57,7 @@ impl Default for Mmu {
             lockdown: [0; 4],
             tcm: [0; 2],
             tlb: vec![EMPTY; ENTRIES].into(),
+            generation: 0,
             fetch_page: [EMPTY; 2],
             prefetched: 0,
         }
@@ -85,8 +91,14 @@ impl Mmu {
         self.fault_address = address;
     }
 
+    /// The firmware does this thousands of times a second, so old entries are only cleared when the
+    /// generations run out.
     fn flush(&mut self) {
-        self.tlb.fill(EMPTY);
+        self.generation += GENERATION;
+        if self.generation == LAST_GENERATION {
+            self.generation = 0;
+            self.tlb.fill(EMPTY);
+        }
         self.fetch_page = [EMPTY; 2];
     }
 
@@ -121,12 +133,13 @@ impl Mmu {
         }
         let va = if va < 32 << 20 { va | self.process } else { va };
         let need = 1 << (write as u8 + 2 * !privileged as u8);
+        let page = va >> 10 | self.generation;
         let e = self.tlb[(va >> 10) as usize % ENTRIES];
-        if e.page == va >> 10 && e.allow & need != 0 {
+        if e.page == page && e.allow & need != 0 {
             return Ok(e.base | va & 0x3ff);
         }
         let (base, allow) = self.walk(bus, va, need)?;
-        self.tlb[(va >> 10) as usize % ENTRIES] = Entry { page: va >> 10, base, allow };
+        self.tlb[(va >> 10) as usize % ENTRIES] = Entry { page, base, allow };
         Ok(base | va & 0x3ff)
     }
 
@@ -236,6 +249,42 @@ impl Mmu {
             _ => return None,
         }
         Some(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Table(u32);
+    impl Bus for Table {
+        fn fetch32(&mut self, _: u32) -> u32 {
+            self.0 | 0xc02
+        }
+        fn read8(&mut self, _: u32) -> u8 {
+            0
+        }
+        fn read16(&mut self, _: u32) -> u16 {
+            0
+        }
+        fn read32(&mut self, _: u32) -> u32 {
+            0
+        }
+        fn write8(&mut self, _: u32, _: u8) {}
+        fn write16(&mut self, _: u32, _: u16) {}
+        fn write32(&mut self, _: u32, _: u32) {}
+    }
+
+    #[test]
+    fn a_flush_forgets_every_time() {
+        let mut m = Mmu { control: M, domains: 1, ..Mmu::default() };
+        for i in 0..3000u32 {
+            let mut bus = Table((i & 0xff) << 20);
+            assert_eq!(m.data(&mut bus, 0x1234_5678, false, true).ok(), Some((i & 0xff) << 20 | 0x4_5678));
+            // Still cached: the new table is not looked at.
+            assert_eq!(m.data(&mut Table(0xfff << 20), 0x1234_5678, false, true).ok(), Some((i & 0xff) << 20 | 0x4_5678));
+            m.write(8, 0, 7, 0, 0);
+        }
     }
 }
 
