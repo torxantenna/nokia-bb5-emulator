@@ -23,6 +23,10 @@ pub struct Machine {
     pub soc: Soc,
     pub hle: Hle,
     pub breakpoints: Vec<u32>,
+    /// Functions whose calls and results go to standard error.
+    pub calls: Vec<u32>,
+    /// Pending returns: return address, stack pointer, function.
+    returns: Vec<(u32, u32, u32)>,
     /// Ring of recent branch targets.
     history: [(u32, u32); HISTORY],
     history_at: usize,
@@ -43,6 +47,8 @@ impl Machine {
             soc: Soc::new(flash),
             hle: Hle::default(),
             breakpoints: Vec::new(),
+            calls: Vec::new(),
+            returns: Vec::new(),
             history: [(0, 0); HISTORY],
             history_at: 0,
             exceptions: 0,
@@ -97,11 +103,27 @@ impl Machine {
                     return Stop::Hang(at);
                 }
             }
+            if !self.calls.is_empty() {
+                self.log_call(next);
+            }
             if !self.breakpoints.is_empty() && self.breakpoints.contains(&next) {
                 return Stop::Breakpoint(next);
             }
         }
         Stop::Budget
+    }
+
+    fn log_call(&mut self, next: u32) {
+        let r = &self.cpu.r;
+        let seconds = self.soc.cycles as f64 / crate::soc::timer::CPU_HZ as f64;
+        if let Some(i) = self.returns.iter().position(|&(at, sp, _)| at == next && sp == r[13]) {
+            let (_, _, function) = self.returns.remove(i);
+            eprintln!("  {seconds:8.3} s {function:08x} returned {:x}", r[0]);
+        }
+        if self.calls.contains(&next) {
+            eprintln!("  {seconds:8.3} s {next:08x}({:x}, {:x}, {:x}, {:x}) from {:08x}", r[0], r[1], r[2], r[3], r[14] & !1);
+            self.returns.push((r[14] & !1, r[13], next));
+        }
     }
 
     /// Recent taken branches, oldest first.

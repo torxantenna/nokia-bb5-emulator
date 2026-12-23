@@ -3,6 +3,10 @@
 //! Both panels take MIPI DCS commands. The fitted driver chips are unknown (docs/MISSING.md), so
 //! this implements the command set the firmware uses, not a specific part.
 
+/// Both glasses sit upside down in the phone: for these driver chips the firmware mirrors both axes, and
+/// text only comes out upright if the mounting undoes that.
+const MOUNTING: u8 = 0xc0;
+
 /// A DCS display controller with its frame memory.
 pub struct Panel {
     pub width: usize,
@@ -114,10 +118,11 @@ impl Panel {
         if self.address_mode & 0x20 != 0 {
             (px, py) = (py, px);
         }
-        if self.address_mode & 0x40 != 0 {
+        let mode = self.address_mode ^ MOUNTING;
+        if mode & 0x40 != 0 {
             px = (self.width - 1).wrapping_sub(px);
         }
-        if self.address_mode & 0x80 != 0 {
+        if mode & 0x80 != 0 {
             py = (self.height - 1).wrapping_sub(py);
         }
         if px < self.width && py < self.height {
@@ -278,6 +283,8 @@ mod tests {
     fn draws_into_a_window_on_the_selected_panel() {
         let mut lcd = Lcd { selected: [true, false], ..Default::default() };
         command(&mut lcd, 0x3a, &[7]);
+        // Undo the mounting, so that the window maps straight onto the picture.
+        command(&mut lcd, 0x36, &[MOUNTING]);
         command(&mut lcd, 0x2a, &[0, 10, 0, 11]);
         command(&mut lcd, 0x2b, &[0, 5, 0, 6]);
         command(&mut lcd, 0x2c, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);

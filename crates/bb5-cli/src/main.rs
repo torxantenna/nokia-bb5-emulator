@@ -8,6 +8,7 @@ const USAGE: &str = "usage: bb5 info ZIP
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
+                   [--calls ADDR,...] [--until-color RRGGBB]
 ADDR is hexadecimal. --io logs every device access.";
 
 fn main() -> ExitCode {
@@ -45,6 +46,7 @@ fn run() -> Result<(), String> {
     }
     let (mut version, mut count, mut breaks, mut dumps) = (None, 50_000_000u64, vec![], vec![]);
     let (mut quiet, mut io, mut exceptions, mut report) = (false, false, false, false);
+    let (mut calls, mut until) = (vec![], None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -57,6 +59,12 @@ fn run() -> Result<(), String> {
                 let (at, n) = v.split_once(':').ok_or("--dump ADDR:WORDS")?;
                 dumps.push((hex(at)?, n.parse::<u32>().map_err(|_| "bad word count")?));
             }
+            "--calls" => {
+                for a in value()?.split(',') {
+                    calls.push(hex(a)?);
+                }
+            }
+            "--until-color" => until = Some(hex(&value()?)?),
             "--flash" => flash_in = Some(value()?),
             "--save-flash" => flash_out = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
@@ -77,12 +85,14 @@ fn run() -> Result<(), String> {
     m.soc.verbose = io;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
+    m.calls = calls;
 
     let start = std::time::Instant::now();
     // In slices, so that polling an unmodelled register can end the run early.
     let mut left = count;
     let stop = loop {
-        let slice = left.min(10_000_000);
+        let slice = left.min(if until.is_some() { 1000 } else { 10_000_000 });
+        let changes = m.soc.lcd.panels[0].changes;
         let before: std::collections::BTreeMap<u32, u64> = m.soc.unmodelled.iter().map(|(a, t)| (*a, t.reads)).collect();
         let stop = m.run(slice);
         left -= slice;
@@ -90,7 +100,8 @@ fn run() -> Result<(), String> {
         if let Some((a, _)) = polled {
             println!("polling unmodelled register {a:08x}");
         }
-        if stop != Stop::Budget || left == 0 || polled.is_some() {
+        let drawn = m.soc.lcd.panels[0].changes != changes && until.is_some_and(|c| m.soc.lcd.panels[0].pixels.contains(&c));
+        if drawn || stop != Stop::Budget || left == 0 || polled.is_some() {
             break stop;
         }
     };
