@@ -441,7 +441,16 @@ impl Cpu {
     }
 
     fn coprocessor(&mut self, op: u32) -> Exec {
-        // Only CP15 register transfers exist on this core.
+        // Jazelle registers (CP14, opcode 7). This is the architecture's trivial implementation:
+        // they read as zero, ignore writes, and BXJ always takes the software path.
+        if op >> 8 & 15 == 14 && op & 0x10 != 0 && op >> 21 & 7 == 7 {
+            let rd = (op >> 12 & 15) as usize;
+            if op & 1 << 20 != 0 && rd != 15 {
+                self.r[rd] = 0;
+            }
+            return Ok(());
+        }
+        // Otherwise only CP15 register transfers exist on this core.
         if op >> 8 & 15 != 15 || op & 0x10 == 0 || !self.privileged() {
             return Err(Exception::Undefined);
         }

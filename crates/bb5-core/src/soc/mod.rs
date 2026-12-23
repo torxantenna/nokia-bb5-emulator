@@ -11,6 +11,8 @@ pub mod intc;
 pub mod lcd;
 pub mod nor;
 pub mod timer;
+pub mod ring;
+pub mod otg;
 pub mod mmc;
 pub mod xti;
 
@@ -52,6 +54,8 @@ pub struct Soc {
     pub lcd: lcd::Lcd,
     pub dma: dma::Dma,
     pub i2c: i2c::I2c,
+    pub ring: ring::Ring,
+    pub otg: otg::Otg,
     pub mmc: mmc::Mmc,
     /// Hardware semaphores shared with the DSP: true while free. Reading takes one.
     semaphores: [bool; 31],
@@ -115,6 +119,8 @@ impl Soc {
             lcd: Default::default(),
             dma: Default::default(),
             i2c: Default::default(),
+            ring: Default::default(),
+            otg: Default::default(),
             mmc: Default::default(),
             semaphores: [false; 31],
             timers: Default::default(),
@@ -198,6 +204,8 @@ impl Soc {
             0x2002_2200..=0x2002_22ff => self.lcd.read(pa & 0xff),
             0x2003_1c00..=0x2003_1dff => self.gpio.read(pa & 0x1ff),
             0x2003_2700..=0x2003_277f => self.mmc.read(pa - 0x2003_2700),
+            0x2003_6700..=0x2003_673f => self.otg.read(pa - 0x2003_6700),
+            0x2004_2400..=0x2004_27ff => self.ring.read(pa - 0x2004_2400),
             0x2003_2200..=0x2003_22ff => self.i2c.read(pa & 0xff),
             0x2004_0780..=0x2004_227f => self.dma.read(pa - 0x2004_0780),
             0x2004_0100..=0x2004_01ff => self.timers[(pa >> 7 & 1) as usize].read(pa & 0x7f, self.cycles),
@@ -219,6 +227,8 @@ impl Soc {
                 done
             }
             0x2003_2700..=0x2003_277f => self.mmc.write(pa - 0x2003_2700, v),
+            0x2003_6700..=0x2003_673f => self.otg.write(pa - 0x2003_6700, v),
+            0x2004_2400..=0x2004_27ff => self.ring.write(pa - 0x2004_2400, v),
             0x2003_2200..=0x2003_22ff => {
                 let done = self.i2c.write(pa & 0xff, v);
                 self.intc.set_level(I2C_SOURCE, self.i2c.interrupt());
