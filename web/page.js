@@ -19,6 +19,9 @@ function press(name, down) {
   document.querySelector(`[data-name="${name}"]`).classList.toggle('down', down);
 }
 
+const size = bytes => bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(bytes < 10 << 20 ? 1 : 0)} MB` : `${Math.ceil(bytes / 1024)} KB`;
+let hasCard = false;
+
 const handle = {
   controls({ lines }) {
     let height = 0;
@@ -42,7 +45,7 @@ const handle = {
   },
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
-    $('tools').hidden = false;
+    $('tools').hidden = $('card').hidden = false;
     say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; the first question comes in about 20 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
@@ -61,6 +64,37 @@ const handle = {
     log.textContent = (log.textContent + lines).slice(-60000);
     if (follow) log.scrollTop = log.scrollHeight;
   },
+  card({ place, bytes, files, problem }) {
+    const [space, ...lines] = files.trimEnd().split('\n');
+    const [free, all] = space.split('\t');
+    $('card-state').textContent = [
+      'No card. The phone takes cards of up to 2 GB; adding files makes one of 256 MB.',
+      `In the phone, ${size(bytes)}.`,
+      `Taken out, ${size(bytes)}.`,
+    ][place] + (problem ? ` Its files cannot be shown: ${problem}.` : place ? ` ${size(free)} of ${size(all)} free.` : '');
+    $('move-card').hidden = $('export-card').hidden = !place;
+    $('move-card').textContent = place === 1 ? 'Take card out' : 'Put card in';
+    $('move-card').onclick = () => send('move-card', { inside: place === 1 ? 0 : 1 });
+    hasCard = !!place;
+    $('files').hidden = !lines.length;
+    $('files').replaceChildren(...lines.filter(line => !line.startsWith('\t')).map(line => {
+      const [bytes, path] = line.split('\t');
+      const row = document.createElement('li'), button = document.createElement('button'), name = document.createElement('span');
+      name.textContent = path;
+      button.append(name, ` ${size(bytes)}`);
+      button.title = `Save ${path} on this computer`;
+      button.onclick = () => send('read-file', { path });
+      row.append(button);
+      return row;
+    }));
+  },
+  file({ name, file }) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  },
   exact: result => { window.exact = result; },
 };
 worker.onmessage = ({ data }) => handle[data.type](data);
@@ -73,6 +107,33 @@ $('file').onchange = async ({ target }) => {
   const bytes = await file.arrayBuffer();
   send('open', { file: bytes }, [bytes]);
 };
+$('add-files').onchange = async ({ target }) => {
+  const chosen = [...target.files];
+  target.value = '';
+  if (!chosen.length) return;
+  say('Adding files…');
+  try {
+    const files = await Promise.all(chosen.map(async file => ({
+      name: file.name,
+      time: file.lastModified / 1000 - new Date(file.lastModified).getTimezoneOffset() * 60,
+      bytes: await file.arrayBuffer(),
+    })));
+    send('add-files', { files }, files.map(file => file.bytes));
+  } catch (error) {
+    say(`The files could not be read: ${error.message}`);
+  }
+};
+const replace = () => !hasCard || confirm('Replace the memory card and everything on it?');
+$('new-card').onclick = () => replace() && send('new-card');
+$('open-card').onchange = ({ target }) => {
+  const [file] = target.files;
+  target.value = '';
+  if (file && replace()) {
+    say('Reading the memory card…');
+    send('open-card', { file });
+  }
+};
+$('export-card').onclick = () => send('export-card');
 $('save').onclick = () => { say('Saving…'); send('save'); };
 document.addEventListener('visibilitychange', () => document.hidden && send('save', { quiet: true }));
 // Browsers allow sound only after the page has been used, so it starts with the first key or click.

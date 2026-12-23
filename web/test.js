@@ -35,8 +35,16 @@ const pixels = page => page.evaluate(() => {
 });
 
 (async () => {
-  const native = execFileSync(path.join(__dirname, '../target/release/bb5'),
-    ['run', zip, '--quiet', '--count', String(CYCLES), '--screens', path.join(out, 'native')],
+  const bb5 = path.join(__dirname, '../target/release/bb5');
+  const card = path.join(out, 'test card.img'), note = path.join(out, 'note.txt');
+  fs.rmSync(card, { force: true });
+  fs.writeFileSync(note, 'A note.\n'.repeat(5000));
+  execFileSync(bb5, ['card', 'new', card, '16']);
+  execFileSync(bb5, ['card', 'add', card, note]);
+  // The native run writes its card back, so it gets a copy.
+  fs.copyFileSync(card, `${card}.native`);
+  const native = execFileSync(bb5,
+    ['run', zip, '--quiet', '--card', `${card}.native`, '--count', String(CYCLES), '--screens', path.join(out, 'native')],
     { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
   const instructions = +native.match(/after (\d+) instructions/)[1];
   const expected = fs.readFileSync(path.join(out, 'native-main.ppm')).subarray(-240 * 320 * 3);
@@ -52,6 +60,15 @@ const pixels = page => page.evaluate(() => {
     await page.screenshot({ path: path.join(out, 'empty.png') });
     await page.setInputFiles('#file', zip);
     await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Firmware'));
+    // With a memory card, from the first instruction on.
+    const status = text => page.waitForFunction(t => document.getElementById('status').textContent.includes(t), text, { timeout: 60000 });
+    const files = () => page.locator('#files li').allTextContents();
+    page.on('dialog', dialog => dialog.accept());
+    await page.setInputFiles('#open-card', card);
+    await status('test card.img');
+    await page.click('#erase');
+    await status('new phone');
+    check(String(await files()) === 'note.txt 40 KB', 'the page lists the files on the card');
     const exact = async cycles => {
       await page.evaluate(cycles => { window.exact = null; send('exact', { cycles }); }, cycles);
       await page.waitForFunction(() => window.exact, null, { timeout: 600000 });
@@ -63,7 +80,6 @@ const pixels = page => page.evaluate(() => {
     check(hash(Buffer.from(await pixels(page))) === hash(expected), 'the same picture as native');
     await page.screenshot({ path: path.join(out, 'boot.png') });
     // A saved phone continues after a reload, from the same picture.
-    const status = text => page.waitForFunction(t => document.getElementById('status').textContent.includes(t), text, { timeout: 60000 });
     await page.evaluate(() => send('resume'));
     await page.click('#save');
     await status('Saved');
@@ -88,6 +104,23 @@ const pixels = page => page.evaluate(() => {
     await exact(LATER + 96e6 * 25);
     check(hash(Buffer.from(await pixels(page))) !== idle, 'the phone restarts');
     await page.screenshot({ path: path.join(out, 'restarted.png') });
+    // Files from the computer, and back.
+    const photo = path.join(out, 'answered.png');
+    await page.setInputFiles('#add-files', [photo]);
+    await status('1 file added');
+    await page.reload();
+    await status('Continued');
+    check((await files()).some(name => name.startsWith('Images/answered.png')), 'an added file is there after a reload');
+    const download = page.waitForEvent('download');
+    await page.click('#files button:has-text("answered.png")');
+    check(fs.readFileSync(await (await download).path()).equals(fs.readFileSync(photo)), 'and comes back as it was');
+    await page.click('#move-card');
+    await status('without');
+    const image = page.waitForEvent('download');
+    await page.click('#export-card');
+    fs.copyFileSync(await (await image).path(), `${card}.saved`);
+    check(execFileSync(bb5, ['card', 'list', `${card}.saved`], { encoding: 'utf8' }).includes('answered.png'), 'the saved card image can be read');
+    await page.screenshot({ path: path.join(out, 'card.png'), fullPage: true });
     await page.setViewportSize({ width: 380, height: 800 });
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page fits a phone screen');
     await page.screenshot({ path: path.join(out, 'narrow.png'), fullPage: true });

@@ -1,5 +1,6 @@
 //! What the browser and desktop front ends have in common.
 
+use crate::soc::sd::Card;
 use crate::soc::timer::CPU_HZ;
 use crate::state::Error;
 use crate::{Machine, Stop};
@@ -14,7 +15,6 @@ pub struct Pace {
     /// Real time, in milliseconds, up to which the phone has run.
     at: Option<f64>,
 }
-
 
 impl Pace {
     /// Catch up with real time, for at most `limit` milliseconds of work. `now` tells the time.
@@ -80,22 +80,53 @@ impl Speaker {
     }
 }
 
-/// Give a phone fresh from `Machine::new` what `Machine::save` stored. True if it goes on where it
-/// was; a phone saved by an earlier version of the emulator keeps what is in its flash and is
-/// switched on again. After an error the machine is no longer usable.
-pub fn resume(m: &mut Machine, saved: &[u8]) -> Result<bool, Error> {
-    match m.load(saved) {
-        Err(Error::Format) => {
-            m.load_flash(saved)?;
-            switch_on(m);
-            Ok(false)
+/// How a saved phone came back.
+#[derive(Debug, PartialEq)]
+pub enum Resumed {
+    /// It goes on where it was.
+    Continued,
+    /// Saved by an earlier version of the emulator, so only what is in its flash is of use.
+    Upgraded,
+    /// Its memory card has changed since, or is another one.
+    OtherCard,
+}
+
+impl Resumed {
+    /// What to tell the user.
+    pub fn note(&self) -> &'static str {
+        match self {
+            Resumed::Continued => "",
+            Resumed::Upgraded => "The phone was saved by an earlier version of the emulator: its settings and data are kept, and it starts again",
+            Resumed::OtherCard => "The memory card was changed, so the phone starts again",
         }
-        other => other.map(|()| true),
     }
 }
 
-/// What to tell the user when `resume` returns false.
-pub const RESTARTED: &str = "The phone was saved by an earlier version of the emulator: its settings and data are kept, and it starts again";
+/// Give a phone fresh from `Machine::new` what `Machine::save` stored, and its card. Unless it can
+/// go on, it is switched on again. After an error the machine is no longer usable, but still has the card.
+pub fn resume(m: &mut Machine, saved: &[u8], card: Option<Card>) -> Result<Resumed, Error> {
+    m.soc.mmc.card = card;
+    let how = match m.load(saved) {
+        Ok(then) if then == m.card() => return Ok(Resumed::Continued),
+        Ok(_) => Resumed::OtherCard,
+        Err(Error::Format) => {
+            m.load_flash(saved)?;
+            Resumed::Upgraded
+        }
+        Err(e) => return Err(e),
+    };
+    m.power_on();
+    switch_on(m);
+    Ok(how)
+}
+
+/// Switch the phone off and on, whatever it was doing, with this card in its slot. The phone looks for
+/// a card only when it starts, and holds on to what it knows of that one.
+pub fn restart_with(m: &mut Machine, card: Option<Card>) -> Stop {
+    m.soc.mmc.card = card;
+    m.power_on();
+    switch_on(m)
+}
 
 /// Switch on a phone that has just been put together, holding the power key for its first second.
 pub fn switch_on(m: &mut Machine) -> Stop {

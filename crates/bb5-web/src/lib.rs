@@ -4,16 +4,37 @@
 //! that return bytes leave them in one output buffer, valid until the next call.
 
 use bb5_core::controls::CONTROLS;
-use bb5_core::frontend::{self, describe, Pace};
+use bb5_core::frontend::{self, describe, Pace, Resumed};
+use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 struct Module {
     machine: Option<Machine>,
     pace: Pace,
     output: Vec<u8>,
+    /// The memory card while it is not in the phone.
+    outside: Option<Card>,
+    /// A card on its way in, piece by piece.
+    arriving: Option<Card>,
+    /// Pieces handed out for storage by the last `card_changes`.
+    storing: BTreeSet<u32>,
+}
+
+impl Module {
+    fn card(&mut self) -> Option<&mut Card> {
+        self.machine.as_mut().and_then(|m| m.soc.mmc.card.as_mut()).or(self.outside.as_mut())
+    }
+
+    /// 1, or 0 with a message in the output.
+    fn result(&mut self, result: Result<Vec<u8>, String>) -> u32 {
+        let (output, ok) = result.map_or_else(|e| (e.into_bytes(), 0), |v| (v, 1));
+        self.output = output;
+        ok
+    }
 }
 
 thread_local!(static MODULE: RefCell<Module> = RefCell::default());
@@ -54,7 +75,8 @@ pub extern "C" fn controls() {
     with(|m| m.output = lines.collect::<String>().into_bytes());
 }
 
-/// Put a phone together from a firmware zip; `load` or `switch_on` comes next. Returns 1, or 0 with a message in the output.
+/// Put a phone together from a firmware zip; `load` or `switch_on` comes next. The card of the phone
+/// before it is now outside. Returns 1, or 0 with a message in the output.
 ///
 /// # Safety
 /// See `take`.
@@ -72,6 +94,9 @@ pub unsafe extern "C" fn start(zip: *mut u8, length: usize) -> u32 {
         m.pace = Pace::default();
         match result {
             Ok((machine, version)) => {
+                if let Some(card) = m.machine.take().and_then(|old| old.soc.mmc.card) {
+                    m.outside = Some(card);
+                }
                 m.machine = Some(machine);
                 m.output = version.into_bytes();
                 1
@@ -227,20 +252,22 @@ pub extern "C" fn save() {
     })
 }
 
-/// Load what `save` made into a phone fresh from `start`. Returns 1 if it goes on, 2 with a message
-/// if it had to be switched on again, or 0 with a message if it could not be used.
+/// Load what `save` made into a phone fresh from `start`, with the card in its slot if `card` is not 0.
+/// Returns 1 if it goes on, 2 with a message if it had to be switched on again, or 0 with a message if
+/// it could not be used.
 ///
 /// # Safety
 /// See `take`.
 #[no_mangle]
-pub unsafe extern "C" fn load(at: *mut u8, length: usize) -> u32 {
+pub unsafe extern "C" fn load(at: *mut u8, length: usize, card: u32) -> u32 {
     let saved = take(at, length);
     with(|m| {
         let Some(machine) = &mut m.machine else { return 0 };
-        match frontend::resume(machine, &saved) {
-            Ok(true) => 1,
-            Ok(false) => {
-                m.output = frontend::RESTARTED.into();
+        let card = if card != 0 { m.outside.take() } else { None };
+        match frontend::resume(machine, &saved, card) {
+            Ok(Resumed::Continued) => 1,
+            Ok(how) => {
+                m.output = how.note().into();
                 2
             }
             Err(e) => {
@@ -248,5 +275,184 @@ pub unsafe extern "C" fn load(at: *mut u8, length: usize) -> u32 {
                 0
             }
         }
+    })
+}
+
+/// Where the card is: 0 there is none, 1 in the phone, 2 outside.
+#[no_mangle]
+pub extern "C" fn card_place() -> u32 {
+    with(|m| match (&m.machine, &m.outside) {
+        (Some(machine), _) if machine.soc.mmc.card.is_some() => 1,
+        (_, Some(_)) => 2,
+        _ => 0,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn card_bytes() -> f64 {
+    with(|m| m.card().map_or(0.0, |c| c.bytes() as f64))
+}
+
+/// Put the card in the phone, or take it out; either way the phone starts again.
+#[no_mangle]
+pub extern "C" fn card_move(inside: u32) {
+    with(|m| {
+        let Some(machine) = &mut m.machine else { return };
+        let card = machine.soc.mmc.card.take().or(m.outside.take());
+        if inside != 0 {
+            frontend::restart_with(machine, card);
+        } else {
+            m.outside = card;
+            frontend::restart_with(machine, None);
+        }
+    })
+}
+
+/// Put the card in a phone that has not been switched on yet.
+#[no_mangle]
+pub extern "C" fn card_fit() {
+    with(|m| {
+        if let Some(machine) = &mut m.machine {
+            machine.soc.mmc.card = m.outside.take();
+        }
+    })
+}
+
+/// Make an empty card, which replaces the one there is, outside. Returns 1, or 0 with a message.
+#[no_mangle]
+pub extern "C" fn card_blank() -> u32 {
+    with(|m| {
+        let made = bb5_card::blank(bb5_card::DEFAULT_BYTES).map(|card| {
+            replace(m, card);
+            Vec::new()
+        });
+        m.result(made)
+    })
+}
+
+fn replace(m: &mut Module, card: Card) {
+    if let Some(machine) = &mut m.machine {
+        machine.soc.mmc.card = None;
+    }
+    m.outside = Some(card);
+}
+
+/// Start to receive a card of this size, with `card_piece` and then `card_arrived`. Returns 1, or 0
+/// with a message.
+#[no_mangle]
+pub extern "C" fn card_arriving(bytes: f64) -> u32 {
+    with(|m| {
+        let card = Card::new(bytes as u64).and_then(|c| if c.bytes() as f64 == bytes { Ok(c) } else { Err("no memory card has exactly this size".into()) });
+        let result = card.map(|c| {
+            m.arriving = Some(c);
+            Vec::new()
+        });
+        m.result(result)
+    })
+}
+
+/// Part of the arriving card, from this byte on. Parts of zeros can be left out.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn card_piece(from: f64, at: *mut u8, length: usize) {
+    let bytes = take(at, length);
+    with(|m| {
+        if let Some(card) = &mut m.arriving {
+            card.write(from as u64, &bytes);
+        }
+    })
+}
+
+/// The arriving card replaces the one there is, outside. `stored` is not 0 if it came from storage.
+#[no_mangle]
+pub extern "C" fn card_arrived(stored: u32) {
+    with(|m| {
+        if let Some(mut card) = m.arriving.take() {
+            if stored != 0 {
+                card.take_changed();
+            }
+            replace(m, card);
+        }
+    })
+}
+
+/// Put the card's files in the output: a line with bytes free and in all, then for each file and
+/// folder its size (nothing for a folder) and its path, with tabs between. Returns 1, or 0 with a message.
+#[no_mangle]
+pub extern "C" fn card_list() -> u32 {
+    with(|m| {
+        let Some(card) = m.card() else { return 0 };
+        let mut list = || -> std::io::Result<Vec<u8>> {
+            let (free, all) = bb5_card::space(card)?;
+            let mut text = format!("{free}\t{all}\n");
+            for e in bb5_card::list(card)? {
+                text += &format!("{}\t{}\n", if e.folder { String::new() } else { e.bytes.to_string() }, e.path.replace(['\t', '\n'], " "));
+            }
+            Ok(text.into_bytes())
+        };
+        let list = list().map_err(|e| e.to_string());
+        m.result(list)
+    })
+}
+
+/// Put a file from the card in the output. Returns 1, or 0 with a message.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn card_read(path: *mut u8, length: usize) -> u32 {
+    let path = String::from_utf8_lossy(&take(path, length)).into_owned();
+    with(|m| {
+        let Some(card) = m.card() else { return 0 };
+        let data = bb5_card::read(card, &path).map_err(|e| format!("{path}: {e}"));
+        m.result(data)
+    })
+}
+
+/// Add a file to the card, in the folder for its kind. `time` is its date in seconds since 1970, local
+/// time. If the card is in the phone, `card_move` must follow. Returns 1, or 0 with a message.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn card_add(name: *mut u8, name_length: usize, data: *mut u8, length: usize, time: f64) -> u32 {
+    let name = String::from_utf8_lossy(&take(name, name_length)).into_owned();
+    let data = take(data, length);
+    with(|m| {
+        let Some(card) = m.card() else { return 0 };
+        let added = bb5_card::add(card, &bb5_card::place(&name), &data, bb5_card::date(time as i64));
+        m.result(added.map(|()| Vec::new()).map_err(|e| format!("{name}: {e}")))
+    })
+}
+
+/// Put the numbers of the card's changed pieces in the output, 32 bits each, to be stored.
+#[no_mangle]
+pub extern "C" fn card_changes() {
+    with(|m| {
+        let changed = m.card().map(|c| c.take_changed()).unwrap_or_default();
+        m.output = changed.iter().flat_map(|c| c.to_le_bytes()).collect();
+        m.storing = changed;
+    })
+}
+
+/// The changed pieces could not be stored; hand them out again next time.
+#[no_mangle]
+pub extern "C" fn card_not_stored() {
+    with(|m| {
+        let changed = std::mem::take(&mut m.storing);
+        if let Some(card) = m.card() {
+            card.mark_changed(changed);
+        }
+    })
+}
+
+/// Put a piece of the card in the output, or nothing if it is all zeros. A piece is 64 KB.
+#[no_mangle]
+pub extern "C" fn card_chunk(chunk: u32) {
+    with(|m| {
+        let piece = m.card().and_then(|c| c.chunk(chunk)).filter(|c| c.iter().any(|b| *b != 0)).map(<[u8]>::to_vec);
+        m.output = piece.unwrap_or_default();
     })
 }

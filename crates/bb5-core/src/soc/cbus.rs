@@ -143,6 +143,10 @@ impl Cbus {
         new
     }
 
+    pub fn raise(&mut self, chip: usize, bit: usize) {
+        self.chip[chip][IRQ_STATUS] |= 1 << bit;
+    }
+
     pub fn set_power_key(&mut self, down: bool) {
         let status = &mut self.chip[AVILMA][STATUS];
         *status = *status & !POWER_KEY_UP | if down { 0 } else { POWER_KEY_UP };
