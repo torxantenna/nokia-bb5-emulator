@@ -25,6 +25,8 @@ pub struct Machine {
     pub breakpoints: Vec<u32>,
     /// Functions whose calls and results go to standard error.
     pub calls: Vec<u32>,
+    /// Also show the memory their pointer arguments refer to.
+    pub call_memory: bool,
     /// Physical RAM words whose changes go to standard error, with their last value.
     pub watches: Vec<(u32, u32)>,
     /// Pending returns: return address, stack pointer, function.
@@ -50,6 +52,7 @@ impl Machine {
             hle: Hle::default(),
             breakpoints: Vec::new(),
             calls: Vec::new(),
+            call_memory: false,
             watches: Vec::new(),
             returns: Vec::new(),
             history: [(0, 0); HISTORY],
@@ -125,7 +128,7 @@ impl Machine {
     }
 
     fn log_call(&mut self, next: u32) {
-        let r = &self.cpu.r;
+        let r = self.cpu.r;
         let seconds = self.soc.cycles as f64 / crate::soc::timer::CPU_HZ as f64;
         if let Some(i) = self.returns.iter().position(|&(at, sp, _)| at == next && sp == r[13]) {
             let (_, _, function) = self.returns.remove(i);
@@ -133,8 +136,44 @@ impl Machine {
         }
         if self.calls.contains(&next) {
             eprintln!("  {seconds:8.3} s {next:08x}({:x}, {:x}, {:x}, {:x}) from {:08x}", r[0], r[1], r[2], r[3], r[14] & !1);
+            let arguments = if self.call_memory { [r[0], r[1], r[2], r[3]] } else { [0; 4] };
+            for (i, at) in arguments.into_iter().enumerate() {
+                // RAM only: peeking at a device could change its state.
+                if at >> 24 == 0xd8 {
+                    let words = (0..8).map_while(|w| self.cpu.peek32(&mut self.soc, (at & !3) + w * 4));
+                    let bytes: Vec<String> = words.flat_map(u32::to_le_bytes).map(|b| format!("{b:02x}")).collect();
+                    eprintln!("               r{i}: {}", bytes.join(" "));
+                }
+            }
+            if self.call_memory {
+                eprintln!("               callers: {}", self.callers().join(" "));
+            }
             self.returns.push((r[14] & !1, r[13], next));
         }
+    }
+
+    /// Return addresses found on the stack: values that point just after a call. The firmware keeps no
+    /// frame pointers, so stale entries are possible.
+    pub fn callers(&mut self) -> Vec<String> {
+        let (sp, mut found) = (self.cpu.r[13], vec![format!("{:x}", self.cpu.r[14] & !1)]);
+        for i in 0..256 {
+            let Some(v) = self.cpu.peek32(&mut self.soc, sp + 4 * i) else { break };
+            if v >> 24 != 0xf0 && v >> 24 != 0xf1 && v >> 24 != 0xfe {
+                continue;
+            }
+            let call = if v & 1 != 0 {
+                let at = v & !1;
+                let half = |m: &mut Machine, a: u32| m.cpu.peek32(&mut m.soc, a & !3).map_or(0, |w| w >> ((a & 2) * 8) & 0xffff);
+                let (first, second) = (half(self, at - 4), half(self, at - 2));
+                first >> 11 == 0x1e && matches!(second >> 11, 0x1d | 0x1f) || second & 0xff87 == 0x4780
+            } else {
+                v & 3 == 0 && self.cpu.peek32(&mut self.soc, v - 4).is_some_and(|w| w >> 24 & 0xf == 0xb || w >> 25 == 0x7d)
+            };
+            if call {
+                found.push(format!("{:x}", v & !1));
+            }
+        }
+        found
     }
 
     /// Recent taken branches, oldest first.
