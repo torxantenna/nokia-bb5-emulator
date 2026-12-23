@@ -196,6 +196,15 @@ pub extern "C" fn draw(display: usize) {
     })
 }
 
+/// Put the sound since the last call in the output: 48 kHz, stereo, 16 bits.
+#[no_mangle]
+pub extern "C" fn sound() {
+    with(|m| {
+        let Some(machine) = &mut m.machine else { return };
+        m.output = machine.soc.take_sound().iter().flatten().flat_map(|s| s.to_le_bytes()).collect();
+    })
+}
+
 /// Put new trace messages in the output, a line each.
 #[no_mangle]
 pub extern "C" fn trace() {
@@ -203,7 +212,6 @@ pub extern "C" fn trace() {
         let Some(machine) = &mut m.machine else { return };
         // Collected for the command line's report only; it would grow without end here.
         machine.soc.dsp.log.clear();
-        machine.soc.dsp.take_sound();
         let lines = std::mem::take(&mut machine.soc.trace.messages);
         m.output = lines.iter().map(|(channel, text)| format!("{channel:02x} {}\n", text.replace('\n', " "))).collect::<String>().into_bytes();
     })

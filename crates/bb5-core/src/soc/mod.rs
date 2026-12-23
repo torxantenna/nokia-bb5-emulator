@@ -165,6 +165,11 @@ impl Soc {
         self.schedule();
     }
 
+    /// Take the sound since the last call, silence included: 48 kHz stereo.
+    pub fn take_sound(&mut self) -> Vec<[i16; 2]> {
+        self.dsp.take_sound(self.cycles)
+    }
+
     fn touch(&mut self, pa: u32) -> &mut Touch {
         let pc = self.pc;
         let t = self.unmodelled.entry(pa & !3).or_insert(Touch { first_pc: pc, ..Default::default() });

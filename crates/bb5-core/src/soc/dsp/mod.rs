@@ -107,7 +107,7 @@ impl Dsp {
     }
 
     pub fn release(&mut self, now: u64) {
-        *self = Dsp { link: Link::Starting, due: Some(now + LATENCY), log: std::mem::take(&mut self.log), ..Default::default() };
+        *self = Dsp { link: Link::Starting, due: Some(now + LATENCY), log: std::mem::take(&mut self.log), audio: self.audio.restarted(), ..Default::default() };
     }
 
     /// The MCU rings.
@@ -127,9 +127,9 @@ impl Dsp {
         self.due = Some(self.due.map_or(at, |due| due.min(at)));
     }
 
-    /// Take the sound played since the last call: 48 kHz stereo.
-    pub fn take_sound(&mut self) -> Vec<[i16; 2]> {
-        std::mem::take(&mut self.audio.played)
+    /// Take the sound since the last call, silence included: 48 kHz stereo.
+    pub fn take_sound(&mut self, now: u64) -> Vec<[i16; 2]> {
+        self.audio.take(now)
     }
 
     pub fn acknowledge(&mut self, bits: u32) {

@@ -41,6 +41,15 @@ function pictures() {
   }
 }
 
+// Where sound goes, once the page has somewhere to play it.
+let speaker = null;
+function sound() {
+  wasm.sound();
+  if (!speaker || !wasm.output_length()) return;
+  const samples = output().slice();
+  speaker.postMessage(samples.buffer, [samples.buffer]);
+}
+
 let last = { time: 0, cycles: 0, instructions: 0 };
 function speed() {
   const time = performance.now();
@@ -72,6 +81,7 @@ function step() {
   if (now !== state) postMessage({ type: 'state', state: now, message: now ? text() : '' });
   state = now;
   pictures();
+  sound();
   speed();
   // A crashed phone stays as it is. One that is off waits for its key.
   if (!running || state === 2) return;
@@ -111,6 +121,9 @@ const actions = {
     start();
     await put('firmware', zip);
     await remove('phone');
+  },
+  speaker({ port }) {
+    speaker = port;
   },
   key: ({ index, down }) => wasm.key(index, down),
   async save({ quiet }) {

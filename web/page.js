@@ -75,6 +75,34 @@ $('file').onchange = async ({ target }) => {
 };
 $('save').onclick = () => { say('Saving…'); send('save'); };
 document.addEventListener('visibilitychange', () => document.hidden && send('save', { quiet: true }));
+// Browsers allow sound only after the page has been used, so it starts with the first key or click.
+let audio = null, muted = localStorage.getItem('muted') === 'yes';
+const showMute = () => { $('mute').textContent = muted ? 'Turn sound on' : 'Turn sound off'; };
+async function startSound() {
+  if (audio || muted) return;
+  try {
+    audio = new AudioContext({ sampleRate: 48000 });
+    await audio.audioWorklet.addModule('sound.js');
+    const node = new AudioWorkletNode(audio, 'speaker', { numberOfInputs: 0, outputChannelCount: [2] });
+    const { port1, port2 } = new MessageChannel();
+    node.port.postMessage({ port: port1 }, [port1]);
+    node.connect(audio.destination);
+    window.speakerNode = node;
+    send('speaker', { port: port2 }, [port2]);
+  } catch (error) {
+    say(`No sound: ${error.message}`);
+  }
+}
+addEventListener('pointerdown', startSound);
+addEventListener('keydown', startSound);
+$('mute').onclick = () => {
+  muted = !muted;
+  localStorage.setItem('muted', muted ? 'yes' : 'no');
+  showMute();
+  if (audio) muted ? audio.suspend() : audio.resume();
+  else startSound();
+};
+showMute();
 $('restart').onclick = () => { say('Restarting…'); send('restart'); };
 $('erase').onclick = () => {
   if (confirm('Erase everything stored on this phone and start it as new?')) send('erase');

@@ -13,3 +13,5 @@ node_modules/
 *.overlay
 /out/
 *.phone
+*.card
+*.img

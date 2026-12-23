@@ -1,6 +1,19 @@
 //! The emulator in a window of its own.
 
 mod picture;
+#[cfg(feature = "sound")]
+mod sound;
+#[cfg(not(feature = "sound"))]
+mod sound {
+    /// Stands in when built without sound.
+    pub struct Sound;
+    impl Sound {
+        pub fn open() -> Result<Sound, String> {
+            Err("built without sound".into())
+        }
+        pub fn push(&self, _: &[[i16; 2]]) {}
+    }
+}
 
 use bb5_core::controls::{Key, CONTROLS};
 use bb5_core::frontend::{describe, switch_on, Pace};
@@ -24,7 +37,7 @@ Without a firmware file, drop one on the window. The phone is saved next to it a
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
 
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
-      Page up and down: volume | F fold | Ctrl+R restart";
+      Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on";
 
 /// The firmware's key for a key on the keyboard.
 fn control(key: &Pressed) -> Option<&'static str> {
@@ -116,6 +129,7 @@ struct App {
     clicked: Option<&'static str>,
     mouse: (f64, f64),
     ctrl: bool,
+    sound: Option<sound::Sound>,
     began: Instant,
 }
 
@@ -214,7 +228,11 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(m) => self.ctrl = m.state().control_key(),
             WindowEvent::KeyboardInput { event, .. } => {
                 let down = event.state == ElementState::Pressed;
-                if self.ctrl && down {
+                if self.ctrl && down && event.logical_key == Pressed::Character("m".into()) {
+                    if !event.repeat {
+                        self.sound = if self.sound.is_some() { None } else { open_sound() };
+                    }
+                } else if self.ctrl && down {
                     if matches!(&event.logical_key, Pressed::Character(c) if c.as_str() == "r") && !event.repeat {
                         self.release_all();
                         self.message.clear();
@@ -249,7 +267,10 @@ impl ApplicationHandler for App {
                 phone.crashed = !matches!(stop, Stop::Budget | Stop::PowerOff);
                 // Collected for the command line's reports only; they would grow without end here.
                 phone.machine.soc.dsp.log.clear();
-                phone.machine.soc.dsp.take_sound();
+                let heard = phone.machine.soc.take_sound();
+                if let Some(sound) = &self.sound {
+                    sound.push(&heard);
+                }
                 phone.machine.soc.trace.messages.clear();
                 if let Some(text) = describe(stop) {
                     stopped = text;
@@ -278,6 +299,10 @@ impl ApplicationHandler for App {
     }
 }
 
+fn open_sound() -> Option<sound::Sound> {
+    sound::Sound::open().map_err(|e| eprintln!("bb5-desktop: no sound: {e}")).ok()
+}
+
 fn main() {
     let (mut open, mut new) = (None, false);
     for arg in std::env::args_os().skip(1) {
@@ -301,6 +326,7 @@ fn main() {
         clicked: None,
         mouse: (0.0, 0.0),
         ctrl: false,
+        sound: open_sound(),
         began: Instant::now(),
     };
     if let Err(e) = EventLoop::new().and_then(|events| events.run_app(&mut app)) {
