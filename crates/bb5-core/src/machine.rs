@@ -128,7 +128,7 @@ impl Machine {
                 if at < 0x20 || at >= 0xffff_0000 && at < 0xffff_0020 {
                     return Stop::ExceptionLoop(at);
                 }
-                if self.log_exceptions && e != Exception::Swi && self.exceptions < 200 {
+                if self.log_exceptions && e != Exception::Swi {
                     eprintln!("  {at:08x}: {e:x?} lr={:08x}", self.cpu.r[14]);
                 }
             }

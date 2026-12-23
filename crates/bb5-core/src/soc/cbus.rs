@@ -20,6 +20,16 @@ const SIM_CONTROL: usize = 0x1c;
 const SIM_TIMER_START: u16 = 1 << 3;
 const SIM_TIMER: usize = 0x1d;
 const SIM_TIMER_IRQ: u16 = 1 << 10;
+/// AVILMA's clock, free-running from power-on: day and second, hour and minute, and the alarm's hour
+/// and minute (an impossible minute turns it off). With `CLOCK_SET`, the last one sets the clock instead.
+const CLOCK_DAY: usize = 0x03;
+const CLOCK_HOUR: usize = 0x04;
+const CLOCK_ALARM: usize = 0x05;
+const CLOCK_SET: u16 = 1 << 15;
+const SECOND_IRQ: u16 = 1 << 2;
+const MINUTE_IRQ: u16 = 1 << 3;
+const DAY_IRQ: u16 = 1 << 4;
+const ALARM_IRQ: u16 = 1 << 5;
 const ADC: usize = 0x08;
 const STATUS: usize = 0x16;
 const BATTERY_PRESENT: u16 = 1 << 8;
@@ -46,6 +56,9 @@ pub struct Cbus {
     sim_due: Option<u64>,
     /// The SIM timer has been loaded since it last started.
     sim_loaded: bool,
+    /// Time on the clock in seconds, and the cycle at which it goes up.
+    clock: u32,
+    clock_due: u64,
     /// Registers the firmware reads that have no defined meaning yet.
     pub touched: std::collections::BTreeMap<(u8, u8), [u32; 2]>,
 }
@@ -61,7 +74,7 @@ impl Default for Cbus {
         let mut adc = [0; 16];
         adc[ADC_BATTERY] = 640;
         adc[ADC_BSI] = 640;
-        Cbus { data: 0, adc, registers: [0; 0x40], chip, current_due: None, sim_due: None, sim_loaded: false, touched: Default::default() }
+        Cbus { data: 0, adc, registers: [0; 0x40], chip, current_due: None, sim_due: None, sim_loaded: false, clock: 0, clock_due: CPU_HZ, touched: Default::default() }
     }
 }
 
@@ -99,6 +112,8 @@ impl Cbus {
         match (slave, reg) {
             // The channel stays in bits 10-13; the conversion result replaces the rest.
             (AVILMA, ADC) => v & 0x3c00 | self.adc[(v >> 10 & 15) as usize],
+            (AVILMA, CLOCK_DAY) => (self.clock / 86_400 << 8 | self.clock % 60) as u16,
+            (AVILMA, CLOCK_HOUR) => (self.clock / 3600 % 24 << 8 | self.clock / 60 % 60) as u16,
             _ => v,
         }
     }
@@ -116,7 +131,7 @@ impl Cbus {
 
     /// Cycle at which `run` is needed next.
     pub fn due(&self) -> Option<u64> {
-        self.current_due.into_iter().chain(self.sim_due).min()
+        self.current_due.into_iter().chain(self.sim_due).chain([self.clock_due]).min()
     }
 
     /// Finish whatever has run its time. The current measured stays 0: nothing is drawn.
@@ -129,6 +144,22 @@ impl Cbus {
             self.sim_due = None;
             self.chip[AVILMA][SIM_CONTROL] &= !SIM_TIMER_START;
             self.chip[AVILMA][IRQ_STATUS] |= SIM_TIMER_IRQ;
+        }
+        if now >= self.clock_due {
+            self.clock_due += CPU_HZ;
+            // The day counter has eight bits.
+            self.clock = (self.clock + 1) % (256 * 86_400);
+            let mut events = SECOND_IRQ;
+            if self.clock % 60 == 0 {
+                events |= MINUTE_IRQ;
+                if self.chip_read(AVILMA, CLOCK_HOUR) == self.chip[AVILMA][CLOCK_ALARM] & 0x1f3f {
+                    events |= ALARM_IRQ;
+                }
+            }
+            if self.clock % 86_400 == 0 {
+                events |= DAY_IRQ;
+            }
+            self.chip[AVILMA][IRQ_STATUS] |= events;
         }
     }
 
@@ -153,16 +184,22 @@ impl Cbus {
                 self.sim_due = Some(now + self.chip[AVILMA][SIM_TIMER] as u64 * CPU_HZ / SLEEP_HZ);
             }
         }
+        if (slave, reg) == (AVILMA, CLOCK_ALARM) && v & CLOCK_SET != 0 && v & 0x3f < 60 {
+            self.clock = self.clock / 86_400 * 86_400 + (v as u32 >> 8 & 0x1f) * 3600 + (v as u32 & 0x3f) * 60;
+            self.clock_due = now + CPU_HZ;
+        }
         match (slave, reg) {
             (AVILMA | BETTY, 0) => {}
             // Interrupt status: writing a one acknowledges it.
             (AVILMA | BETTY, IRQ_STATUS) => self.chip[slave][IRQ_STATUS] &= !v,
+            // The firmware writes only the day here, to start counting again.
+            (AVILMA, CLOCK_DAY) => self.clock = self.clock % 86_400 + (v as u32 >> 8) * 86_400,
             _ => self.chip[slave][reg] = v,
         }
     }
 }
 
-crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, sim_loaded } skip { touched });
+crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, sim_loaded, clock, clock_due } skip { touched });
 
 #[cfg(test)]
 mod tests {
@@ -173,6 +210,23 @@ mod tests {
     }
 
     #[test]
+    fn clock_counts_and_wakes_the_alarm() {
+        let mut c = Cbus::default();
+        write(&mut c, CLOCK_ALARM, CLOCK_SET | 9 << 8 | 30, 0);
+        assert_eq!(c.chip_read(AVILMA, CLOCK_HOUR), 9 << 8 | 30);
+        write(&mut c, CLOCK_ALARM, CLOCK_SET, 0);
+        write(&mut c, CLOCK_ALARM, 1 << 8 | 2, 0);
+        for second in 1..=86_400 + 3723 {
+            c.run(second * CPU_HZ);
+            if second == 3720 {
+                assert_eq!(c.chip[AVILMA][IRQ_STATUS], SECOND_IRQ | MINUTE_IRQ | ALARM_IRQ);
+            }
+            write(&mut c, IRQ_STATUS, u16::MAX, 0);
+        }
+        assert_eq!((c.chip_read(AVILMA, CLOCK_DAY), c.chip_read(AVILMA, CLOCK_HOUR)), (1 << 8 | 3, 1 << 8 | 2));
+    }
+
+    #[test]
     fn sim_timer_runs_out_when_no_card_answers() {
         let mut c = Cbus::default();
         write(&mut c, IRQ_MASK[0].1, !SIM_TIMER_IRQ, 0);
@@ -180,14 +234,14 @@ mod tests {
         write(&mut c, SIM_CONTROL, SIM_TIMER_START, 0);
         // Rewriting the bit with another one does not restart the count.
         write(&mut c, SIM_CONTROL, SIM_TIMER_START | 1, CPU_HZ / 2);
-        assert_eq!(c.due(), Some(CPU_HZ));
+        assert_eq!(c.sim_due, Some(CPU_HZ));
         c.run(CPU_HZ - 1);
         assert!(!c.interrupt(AVILMA));
         c.run(CPU_HZ);
         assert!(c.interrupt(AVILMA));
         write(&mut c, IRQ_STATUS, SIM_TIMER_IRQ, CPU_HZ);
         assert!(!c.interrupt(AVILMA));
-        assert_eq!(c.due(), None);
+        assert_eq!(c.sim_due, None);
     }
 
     #[test]
@@ -196,6 +250,6 @@ mod tests {
         write(&mut c, SIM_TIMER, 100, 0);
         write(&mut c, SIM_CONTROL, SIM_TIMER_START, 0);
         write(&mut c, SIM_CONTROL, 0, 1);
-        assert_eq!(c.due(), None);
+        assert_eq!(c.sim_due, None);
     }
 }

@@ -172,7 +172,7 @@ pub fn hash(mut h: u64, bytes: &[u8]) -> u64 {
 pub const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Raise when the saved fields change.
-const MAGIC: &[u8; 8] = b"BB5STA01";
+const MAGIC: &[u8; 8] = b"BB5STA02";
 const PAGE: usize = 256;
 
 /// Wrap saved fields for storage. Empty pages, most of the RAM, take a byte.

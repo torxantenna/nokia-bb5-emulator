@@ -12,10 +12,10 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
                    [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
-                   [--key NUMBER@SECONDS]... [--sound FILE.wav] [--profile]
+                   [--key NUMBER@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
---power says how long the power key is held from the start (1 second); --key taps a keypad key.
+--power says how long the power key is held from the start (1 second); --key taps a keypad key (for 0.1 s).
 --save writes the whole phone at the end of the run and --load continues from it; --count still counts
 from the start of the phone, not of the run. --shots writes the main display at a given time.
 --profile samples the call chain every millisecond, from --after on, and counts the functions in it.
@@ -136,9 +136,10 @@ fn run() -> Result<(), String> {
                 let v = value()?;
                 let (key, at) = v.split_once('@').ok_or("--key NUMBER@SECONDS")?;
                 let key = key.parse().ok().filter(|&k| k < bb5_core::soc::KEYS).ok_or("bad key")?;
-                let at = cycles(at)?;
+                let (at, held) = at.split_once(':').unwrap_or((at, "0.1"));
+                let (at, held) = (cycles(at)?, cycles(held)?);
                 inputs.push((at, Input::Key(key, true)));
-                inputs.push((at + CPU_HZ / 5, Input::Key(key, false)));
+                inputs.push((at + held, Input::Key(key, false)));
             }
             "--until-color" => until = Some(hex(&value()?)?),
             "--flash" => flash_in = Some(value()?),

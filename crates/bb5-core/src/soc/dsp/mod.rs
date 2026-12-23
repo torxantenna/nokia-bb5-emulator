@@ -54,6 +54,12 @@ const MAPPED: u32 = 0xe080_0000;
 const BUFFERS: u32 = 32;
 const BUFFER_SIZE: u32 = 0x200;
 
+/// Values the DSP publishes at the start of on-chip RAM, over trap vectors that the MCU leaves there:
+/// a version, a count, then for each value its number (upper half), a read-only mark and the value
+/// itself. The audio engine reads 2 to 8 when a stream starts. Their meaning is unknown.
+const VALUES_VERSION: u32 = 4;
+const VALUES: std::ops::RangeInclusive<u32> = 2..=14;
+
 /// How long the DSP takes to react to anything.
 const LATENCY: u64 = CPU_HZ / 10_000;
 
@@ -136,6 +142,12 @@ impl Dsp {
             Link::Reset => {}
             Link::Starting => {
                 self.link = Link::Greeted;
+                set_word(iram, 0, VALUES_VERSION);
+                set_word(iram, 4, VALUES.count() as u32);
+                for (i, number) in VALUES.enumerate() {
+                    set_word(iram, 8 + i * 8, number << 16 | 1);
+                    set_word(iram, 12 + i * 8, 0);
+                }
                 self.ringing |= RING_HELLO;
             }
             Link::Greeted => {
