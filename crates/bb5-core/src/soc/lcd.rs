@@ -23,6 +23,10 @@ pub struct Panel {
     pub changes: u64,
     pub sleeping: bool,
     pub on: bool,
+    /// Registers loaded (bit 7) and functions working (bit 6). A good panel inverts both on every
+    /// sleep-out command, even when already awake; the firmware resets the display if they stay the
+    /// same.
+    self_test: u8,
     /// The tearing signal is enabled.
     tearing: bool,
     partial: bool,
@@ -50,6 +54,7 @@ impl Panel {
             changes: 0,
             sleeping: true,
             on: false,
+            self_test: 0,
             tearing: false,
             partial: false,
             idle: false,
@@ -78,7 +83,10 @@ impl Panel {
         match c {
             0x01 => self.reset(),
             0x10 => self.sleeping = true,
-            0x11 => self.sleeping = false,
+            0x11 => {
+                self.self_test ^= 0xc0;
+                self.sleeping = false;
+            }
             0x12 => self.partial = true,
             0x13 => self.partial = false,
             0x20 => self.inverted = false,
@@ -170,8 +178,7 @@ impl Panel {
             0x0a => vec![(on(!self.sleeping, 7) | on(self.idle, 6) | on(self.partial, 5) | on(!self.sleeping, 4) | on(!self.partial, 3) | on(self.on, 2)) as u8],
             0x0b => vec![self.address_mode],
             0x0c => vec![self.pixel_format],
-            // Self-test: registers loaded, functions working.
-            0x0f => vec![0xc0],
+            0x0f => vec![self.self_test],
             0xda..=0xdc => vec![self.id[(self.command - 0xda) as usize]],
             _ => vec![0],
         }
@@ -329,5 +336,16 @@ mod tests {
         command(&mut lcd, 0xdc, &[]);
         lcd.write(4, 0x0bb4_0000);
         assert_eq!([lcd.read(0x10), lcd.read(0x10)], [Some(0), Some(0x59)]);
+    }
+
+    #[test]
+    fn self_test_bits_invert_on_every_sleep_out() {
+        let mut p = Panel::new(4, 4, (0, 0), [0; 3]);
+        let wake = |p: &mut Panel| {
+            p.command(0x11);
+            p.command(0x0f);
+            p.reply()
+        };
+        assert_eq!([wake(&mut p), wake(&mut p), wake(&mut p)], [[0xc0], [0], [0xc0]]);
     }
 }
