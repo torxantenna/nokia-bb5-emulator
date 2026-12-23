@@ -13,6 +13,15 @@ const FIRST_DEDICATED: usize = 74;
 pub const AVILMA_IRQ: usize = 74;
 pub const BETTY_IRQ: usize = 75;
 
+/// Keypad matrix, from the firmware's tables (03.43 0xf0d84708). The firmware pulls one column low
+/// at a time and reads the rows; a key's number is row * 5 + column.
+const COLUMNS: [usize; 5] = [36, 37, 38, 39, 40];
+const ROWS: [usize; 5] = [32, 33, 34, 35, 41];
+/// A key with its own line, low while pressed.
+pub const SINGLE_KEY: usize = 42;
+/// Fold sensor: high while the phone is open.
+pub const FOLD: usize = 50;
+
 /// Interrupt sources by pin, from the firmware's own table (03.43 0xf0d5add8). It stops at pin 73;
 /// 74, 75 and 83 come from the drivers that use them.
 const fn source(pin: usize) -> Option<usize> {
@@ -75,7 +84,6 @@ impl Interrupts {
     }
 }
 
-#[derive(Default)]
 pub struct Gpio {
     output: [u32; 3],
     /// 1 = input.
@@ -84,6 +92,24 @@ pub struct Gpio {
     /// Levels driven by the outside world.
     inputs: [u32; 3],
     interrupts: [Interrupts; 3],
+    /// Matrix keys held down.
+    keys: [bool; 25],
+}
+
+impl Default for Gpio {
+    fn default() -> Self {
+        let mut g = Gpio {
+            output: [0; 3],
+            direction: [0; 3],
+            pull: [0; 3],
+            inputs: [0; 3],
+            interrupts: Default::default(),
+            keys: [false; 25],
+        };
+        g.set_input(SINGLE_KEY, true);
+        g.set_input(FOLD, true);
+        g
+    }
 }
 
 impl Gpio {
@@ -108,6 +134,11 @@ impl Gpio {
 
     /// Latch the edges since the last call.
     fn update(&mut self) {
+        for (r, &row) in ROWS.iter().enumerate() {
+            let low = COLUMNS.iter().enumerate().any(|(c, &column)| self.keys[r * 5 + c] && !self.driven(column));
+            let g = &mut self.inputs[row / 32];
+            *g = *g & !(1 << (row % 32)) | (!low as u32) << (row % 32);
+        }
         for group in 0..3 {
             let now = self.level(group);
             let i = &mut self.interrupts[group];
@@ -187,6 +218,12 @@ impl Gpio {
         (self.output[pin / 32] | self.direction[pin / 32]) >> (pin % 32) & 1 != 0
     }
 
+    /// Press or release a matrix key.
+    pub fn set_key(&mut self, key: usize, down: bool) {
+        self.keys[key] = down;
+        self.update();
+    }
+
     pub fn set_input(&mut self, pin: usize, high: bool) {
         let g = &mut self.inputs[pin / 32];
         *g = *g & !(1 << (pin % 32)) | (high as u32) << (pin % 32);
@@ -213,6 +250,19 @@ mod tests {
         assert!(g.requesting(0xd9));
         g.set_input(BETTY_IRQ, false);
         assert!(!g.requesting(0xd9));
+    }
+
+    #[test]
+    fn keypad_shows_a_key_only_in_its_column() {
+        let mut g = Gpio::default();
+        // Rows and columns as inputs, then column 1 (pin 37) driven low.
+        g.write(0xf4, 0x3ff);
+        g.set_key(2 * 5 + 1, true);
+        assert_eq!(g.read(0x188).unwrap() & 0xf, 0xf);
+        g.write(0xf8, 1 << 5);
+        assert_eq!(g.read(0x188).unwrap() & 0xf, 0b1011);
+        g.set_key(2 * 5 + 1, false);
+        assert_eq!(g.read(0x188).unwrap() & 0xf, 0xf);
     }
 
     #[test]

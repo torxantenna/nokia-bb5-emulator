@@ -208,6 +208,23 @@ impl Soc {
         }
     }
 
+    /// Drive a GenIO input from outside.
+    pub fn set_pin(&mut self, pin: usize, high: bool) {
+        self.gpio.set_input(pin, high);
+        self.wires();
+    }
+
+    /// Press or release a keypad key by matrix number.
+    pub fn set_key(&mut self, key: usize, down: bool) {
+        self.gpio.set_key(key, down);
+        self.wires();
+    }
+
+    pub fn set_power_key(&mut self, down: bool) {
+        self.cbus.set_power_key(down);
+        self.wires();
+    }
+
     fn transfer(&mut self, channel: usize, t: dma::Transfer) {
         let (mut unit, mut have) = (0u64, 0);
         let (mut source, mut target) = (t.source, t.target);
