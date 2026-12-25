@@ -51,7 +51,7 @@ fn runs_a_program_from_the_card() {
     m.soc.simif.sim = Some(Sim::new());
     assert!(m.set_clock(frontend::parse_time("2026-12-25 14:30").unwrap()));
     frontend::switch_on(&mut m);
-    run_to(&mut m, 37.0);
+    run_to(&mut m, 46.0);
 
     // Menu, My Stuff, Games & Apps, MEMORY CARD, Games, the program.
     for key in ["select", "right", "right", "select", "down", "select", "select", "select"] {

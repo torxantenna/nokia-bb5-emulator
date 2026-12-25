@@ -19,7 +19,7 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x20032d20, d40, d80 | Clock generators; bit 0 means locked | NOLO waits for it |
 | 0x20036000 | SIM card interface, below | Driver `f039de00`-`f039e480`, interrupt handlers from flash 0x1117698 on |
 | 0x20036700 | USB OTG, as in OMAP1 | Driver |
-| 0x20040100, 0x20040180 | OS timer (32,768 Hz) and microsecond timer (9.6 MHz) | Kernel tick of 40.96 counts per 1.25 ms |
+| 0x20040100, 0x20040180 | OS timer (8192 Hz) and microsecond timer (9.6 MHz) | Kernel tick of 40.96 counts, 5 ms |
 | 0x20040204-27f | Semaphores shared with the DSP; reading takes one | Lock code |
 | 0x20040284, 288 | Doorbells between MCU and DSP | Mailbox code |
 | 0x20040480 | Sleep clock counter | Timekeeping |

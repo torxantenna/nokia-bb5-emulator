@@ -1,7 +1,8 @@
 //! Down-counting timers and the 32.768 kHz sleep counter (0x20040480).
 //!
-//! The OS timer (0x20040100) counts the sleep clock: the firmware loads 40.96 ticks per 1.25 ms
-//! kernel tick. The microsecond timer (0x20040180) counts at 9.6 MHz.
+//! The OS timer (0x20040100) counts a quarter of the sleep clock: the firmware loads 40.96 counts per
+//! kernel tick of 5 ms, and reckons 8.192 counts of this timer, but 32.768 of the sleep counter, to a
+//! millisecond (03.43 0xf0509ae8). The microsecond timer (0x20040180) counts at 9.6 MHz.
 
 /// Virtual CPU cycles per second; each instruction takes one. Chosen so that a timer tick is a
 /// whole number of cycles. The real core is faster but spends more than a cycle per instruction.
@@ -9,6 +10,7 @@ pub const CPU_HZ: u64 = 96_000_000;
 /// The firmware converts microseconds to ticks with a factor of 384 / 40.
 pub const TIMER_HZ: u64 = 9_600_000;
 pub const SLEEP_HZ: u64 = 32_768;
+pub const OS_TIMER_HZ: u64 = SLEEP_HZ / 4;
 
 /// Counts down through zero into negative numbers and interrupts once when it reaches zero.
 pub struct Timer {
@@ -106,7 +108,7 @@ mod tests {
 
     #[test]
     fn slow_clock_is_due_when_its_tick_arrives() {
-        let mut t = Timer::new(SLEEP_HZ);
+        let mut t = Timer::new(OS_TIMER_HZ);
         t.write(0x28, 41, 1_000_000);
         let due = t.due();
         assert!(!t.expire(due - 1));

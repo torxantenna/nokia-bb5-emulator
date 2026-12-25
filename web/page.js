@@ -46,7 +46,7 @@ const handle = {
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
     $('tools').hidden = $('card').hidden = $('sim').hidden = false;
-    say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; the first question comes in about 20 seconds.'}`.trim());
+    say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; it is ready in about 45 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
     const { width, height } = screens[display].canvas;
