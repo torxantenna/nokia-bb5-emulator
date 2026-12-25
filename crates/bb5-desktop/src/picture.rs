@@ -1,6 +1,7 @@
 //! Draws the window: main display with the keypad below it, outer display and messages beside it.
 
 use bb5_core::controls::{self, CONTROLS};
+use bb5_core::frontend::Looks;
 use bb5_core::Machine;
 
 const MARGIN: usize = 12;
@@ -13,10 +14,15 @@ pub const HEIGHT: usize = KEYS_TOP + controls::HEIGHT as usize + MARGIN;
 
 const BODY: u32 = 0x1b1c1f;
 const CAP: u32 = 0x3a3d43;
+/// A key with the keypad lit.
+const LIT: u32 = 0x4c5f8f;
 const DOWN: u32 = 0x6d7bd0;
 const TEXT: u32 = 0xf0f1f2;
 
-type Shown = (Option<[(u64, bool); 2]>, String, Vec<&'static str>);
+/// Displays, looks, which way the phone is shaking, message and pressed keys.
+type Shown = (Option<[(u64, bool); 2]>, Option<Looks>, bool, String, Vec<&'static str>);
+/// How far the phone moves each way as it shakes.
+const SHAKE: usize = 2;
 
 pub struct Picture {
     pixels: Vec<u32>,
@@ -49,21 +55,32 @@ pub fn hit((x, y): (f64, f64), window: (u32, u32)) -> Option<&'static str> {
 }
 
 impl Picture {
-    /// Draw again if anything has changed, and say so.
-    pub fn update(&mut self, machine: Option<&Machine>, message: &str, pressed: Vec<&'static str>) -> bool {
+    /// Draw again if anything has changed, and say so. A phone that vibrates is drawn to one side or the
+    /// other, by `left`.
+    pub fn update(&mut self, machine: Option<&Machine>, message: &str, pressed: Vec<&'static str>, left: bool) -> bool {
         let displays = machine.map(|m| [0, 1].map(|i| (m.soc.lcd.panels[i].changes, m.soc.lcd.panels[i].visible())));
-        let now = (displays, message.to_string(), pressed);
+        let looks = machine.map(Looks::of);
+        let shaking = looks.is_some_and(|l| l.vibrating);
+        let now = (displays, looks, shaking && left, message.to_string(), pressed);
         if self.shown.as_ref() == Some(&now) {
             return false;
         }
         self.pixels.fill(BODY);
         self.display(machine, 0, (MARGIN, MARGIN), MAIN);
         self.display(machine, 1, (SIDE, MARGIN), OUTER);
+        let cap = if looks.is_some_and(|l| l.keypad) { LIT } else { CAP };
         for c in CONTROLS {
             let [x, y, w, h] = c.place.map(usize::from);
             let (x, y) = (MARGIN + x, KEYS_TOP + y);
-            self.fill(x, y, w, h, if now.2.contains(&c.name) { DOWN } else { CAP });
+            self.fill(x, y, w, h, if now.4.contains(&c.name) { DOWN } else { cap });
             self.text(x + (w - 8 * c.label.len().min(w / 8)) / 2, y + (h - 8) / 2, c.label);
+        }
+        if shaking {
+            // The phone is the left part of the picture, with a margin on both sides.
+            for row in self.pixels.chunks_exact_mut(WIDTH) {
+                let phone = &mut row[..SIDE - SHAKE];
+                if left { phone.rotate_left(SHAKE) } else { phone.rotate_right(SHAKE) }
+            }
         }
         let mut line = String::new();
         let mut y = MARGIN + OUTER.1 + 16;
@@ -92,8 +109,12 @@ impl Picture {
     fn display(&mut self, machine: Option<&Machine>, index: usize, (x, y): (usize, usize), (w, h): (usize, usize)) {
         self.fill(x, y, w, h, 0);
         if let Some(panel) = machine.map(|m| &m.soc.lcd.panels[index]).filter(|p| p.visible()) {
+            let light = machine.map_or(100, |m| Looks::of(m).screen) as u32;
+            let shade = |p: u32| [16, 8, 0].map(|at| (p >> at & 255) * light / 100 << at).iter().sum();
             for (row, line) in panel.pixels.chunks_exact(w).enumerate() {
-                self.pixels[(y + row) * WIDTH + x..][..w].copy_from_slice(line);
+                for (to, &p) in self.pixels[(y + row) * WIDTH + x..][..w].iter_mut().zip(line) {
+                    *to = shade(p);
+                }
             }
         }
     }
@@ -172,7 +193,7 @@ mod tests {
     #[test]
     fn whole_scales_are_exact() {
         let mut picture = Picture::default();
-        picture.update(None, "Hello", vec!["5"]);
+        picture.update(None, "Hello", vec!["5"], false);
         let (w, h) = (WIDTH * 2, HEIGHT * 2);
         let mut buffer = vec![0; w * h];
         picture.show(&mut buffer, (w as u32, h as u32));

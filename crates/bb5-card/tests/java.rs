@@ -70,6 +70,15 @@ fn runs_a_program_from_the_card() {
     tap(&mut m, "5");
     assert!(m.soc.take_sound().iter().any(|s| s[0].unsigned_abs() > 1000), "no tone");
 
+    let key = Key::parse("7").unwrap();
+    key.set(&mut m, true);
+    assert_eq!(m.run(CPU_HZ / 2), Stop::Budget);
+    key.set(&mut m, false);
+    let looks = frontend::Looks::of(&m);
+    assert!(looks.vibrating && looks.keypad && looks.screen == 100, "{looks:?}");
+    assert_eq!(m.run(CPU_HZ), Stop::Budget);
+    assert!(!frontend::Looks::of(&m).vibrating);
+
     tap(&mut m, "0");
     assert!(!shows_bars(&m), "the program did not end");
 }

@@ -16,10 +16,14 @@ h2 { font-size: 16px; margin: 28px 0 8px; }
 .base { border-radius: 10px 10px 46px 46px; padding-block: 16px 30px; }
 #main { display: block; background: #000; }
 #outer { display: block; background: #000; border-radius: 4px; }
-canvas { image-rendering: pixelated; }
+canvas { image-rendering: pixelated; filter: brightness(var(--light, 100%)); transition: filter .3s; }
+.shaking { animation: shake .08s linear infinite; }
+@keyframes shake { 25% { translate: -2px 0; } 75% { translate: 2px 0; } }
+@media (prefers-reduced-motion: reduce) { .shaking { animation: none; outline: 3px solid #6d7bd0; outline-offset: 6px; border-radius: 40px; } }
 #keys { position: relative; width: 240px; }
 #keys button { position: absolute; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: linear-gradient(#4a4e55, #2a2c31); color: #f2f3f4; font: 600 11px/1 system-ui, sans-serif; box-shadow: 0 1px #fff3 inset, 0 1px 2px #000a; touch-action: none; user-select: none; }
-#keys button.down { background: #6d7bd0; }
+#keys.lit button { background: linear-gradient(#566079, #313a50); text-shadow: 0 0 6px #a9c4ff; box-shadow: 0 1px #fff5 inset, 0 0 9px #7fa4ff70; }
+#keys button.down, #keys.lit button.down { background: #6d7bd0; }
 #keys [data-name=send] { color: #6be08a; }
 #keys [data-name=end] { color: #ff7b72; }
 

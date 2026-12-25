@@ -33,7 +33,11 @@ const PIECES = IDBKeyRange.bound(['card', 0], ['card', Infinity]);
 const put = (name, bytes) => stored('readwrite', files => files.put(bytes, name));
 const remove = name => stored('readwrite', files => files.delete(name));
 
+let looks = -1;
 function pictures() {
+  const now = wasm.looks();
+  if (now !== looks) postMessage({ type: 'looks', screen: now & 255, keypad: !!(now & 256), vibrating: !!(now & 512) });
+  looks = now;
   for (const display of [0, 1]) {
     const now = wasm.picture(display);
     if (now === seen[display]) continue;

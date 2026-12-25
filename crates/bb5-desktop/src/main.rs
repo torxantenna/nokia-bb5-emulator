@@ -445,7 +445,8 @@ impl ApplicationHandler for App {
             message = &self.message;
         }
         let pressed = self.held.iter().copied().chain(self.clicked).collect();
-        if self.picture.update(self.phone.as_ref().map(|p| &p.machine), message, pressed) {
+        let left = self.began.elapsed().as_millis() / 40 % 2 == 0;
+        if self.picture.update(self.phone.as_ref().map(|p| &p.machine), message, pressed, left) {
             if let Some((window, _)) = &self.window {
                 window.request_redraw();
             }

@@ -102,6 +102,9 @@ Page up and down for the volume; F for the fold. The keys on the screen work too
 A new phone starts with the computer's date and time. Without its SIM card, it first asks "Start up phone without Smart
 Chip?"; press OK. Like the real one, it locks its keys when left alone for a while: press Unlock, then `*`.
 
+The screen's and keypad's lights go out after a while, as on the phone; the next key brings them back. When the phone
+vibrates it shakes on the screen, and a telephone with the browser version open vibrates too, where its browser allows that.
+
 ## Speed
 
 The emulator counts 96 million instructions as one second of the phone's time. On the 4-core cloud machine it was

@@ -52,6 +52,14 @@ const handle = {
     const { width, height } = screens[display].canvas;
     screens[display].putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0);
   },
+  looks({ screen, keypad, vibrating }) {
+    document.body.style.setProperty('--light', `${screen}%`);
+    $('keys').classList.toggle('lit', keypad);
+    const phone = document.querySelector('.phone');
+    // A telephone with this page open shakes itself; it stops by itself if the page falls silent.
+    if (vibrating !== phone.classList.contains('shaking')) navigator.vibrate?.(vibrating ? 5000 : 0);
+    phone.classList.toggle('shaking', vibrating);
+  },
   state: ({ message }) => say(message || 'The phone is on.'),
   note: ({ message }) => say(message),
   error: ({ message }) => say(message),
@@ -214,6 +222,8 @@ addEventListener('keydown', event => {
   event.preventDefault();
   press(name, true);
 });
+// Else the next Enter, meant for the phone, would press the page's button again.
+addEventListener('click', event => event.detail && event.target.closest('#tools button')?.blur());
 addEventListener('keyup', event => named(event) && press(named(event), false));
 // A key let go while the page has no focus would stay down.
 addEventListener('blur', () => [...held].forEach(name => press(name, false)));

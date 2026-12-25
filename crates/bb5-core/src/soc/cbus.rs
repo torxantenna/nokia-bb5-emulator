@@ -12,6 +12,12 @@ const CURRENT_CONTROL: usize = 0x08;
 const CURRENT_START: u16 = 1 << 6;
 const CURRENT_TIMER: usize = 0x0c;
 const CURRENT_IRQ: u16 = 1 << 7;
+/// BETTY's lights: the screen's brightness, and switches for the screen and the keypad.
+const BRIGHTNESS: usize = 0x05;
+const LIGHTS: usize = 0x09;
+const SCREEN_LIGHT: u16 = 1 << 8;
+/// Inferred: the light the firmware puts out when the phone closes, and shortly before the screen's.
+const KEYPAD_LIGHT: u16 = 1 << 7;
 /// Length of one timer unit. Assumed: the firmware's self-test allows 313 ms for one.
 const CURRENT_UNIT: u64 = CPU_HZ / 4;
 /// AVILMA SIM card interface: control register, and its timer (32,768 Hz, inferred from the
@@ -198,6 +204,15 @@ impl Cbus {
         }
     }
 
+    /// Brightness of the light behind the displays, 0 to 127.
+    pub fn screen_light(&self) -> u8 {
+        if self.off || self.chip[BETTY][LIGHTS] & SCREEN_LIGHT == 0 { 0 } else { self.chip[BETTY][BRIGHTNESS] as u8 & 0x7f }
+    }
+
+    pub fn keypad_light(&self) -> bool {
+        !self.off && self.chip[BETTY][LIGHTS] & KEYPAD_LIGHT != 0
+    }
+
     pub fn sim_powered(&self) -> bool {
         self.chip[AVILMA][SIM_CONTROL] & SIM_POWER != 0
     }
@@ -302,6 +317,17 @@ mod tests {
         write(&mut c, SIM_CONTROL, SIM_TIMER_START | SIM_TIMER_SILENCE, CPU_HZ + 5);
         c.sim_byte(CPU_HZ + 5);
         assert_eq!(c.sim_due, due.map(|due| due + 5));
+    }
+
+    #[test]
+    fn lights_have_a_switch_each() {
+        let mut c = Cbus::default();
+        c.chip_write(BETTY, BRIGHTNESS, 0x7f, 0);
+        assert_eq!((c.screen_light(), c.keypad_light()), (0, false));
+        c.chip_write(BETTY, LIGHTS, KEYPAD_LIGHT | SCREEN_LIGHT, 0);
+        assert_eq!((c.screen_light(), c.keypad_light()), (127, true));
+        c.chip_write(BETTY, LIGHTS, SCREEN_LIGHT, 0);
+        assert_eq!((c.screen_light(), c.keypad_light()), (127, false));
     }
 
     #[test]

@@ -7,14 +7,14 @@ import javax.microedition.midlet.MIDlet;
 import javax.microedition.rms.RecordStore;
 import javax.microedition.rms.RecordStoreException;
 
-/** Tries what a small game needs: drawing, time, keys, tones, and a record that outlives the program. */
+/** Tries what a small game needs: drawing, time, keys, tones, shaking, and a record that outlives the program. */
 public class Check extends MIDlet implements Runnable {
     private Screen screen;
     private volatile boolean running;
 
     protected void startApp() {
         if (screen == null) {
-            screen = new Screen(starts());
+            screen = new Screen(starts(), Display.getDisplay(this));
         }
         Display.getDisplay(this).setCurrent(screen);
         running = true;
@@ -66,13 +66,15 @@ public class Check extends MIDlet implements Runnable {
     private static final class Screen extends Canvas {
         private static final int[] BARS = {0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff};
         private final int starts;
+        private final Display display;
         private int x, by = 3, frames, rate, key;
         private long since = System.currentTimeMillis();
         private String tone = "press 5";
         volatile boolean done;
 
-        Screen(int starts) {
+        Screen(int starts, Display display) {
             this.starts = starts;
+            this.display = display;
         }
 
         void step() {
@@ -116,6 +118,8 @@ public class Check extends MIDlet implements Runnable {
             key = code;
             if (code == KEY_NUM0) {
                 done = true;
+            } else if (code == KEY_NUM7) {
+                display.vibrate(1000);
             } else if (code == KEY_NUM5) {
                 try {
                     Manager.playTone(69, 1000, 100);
