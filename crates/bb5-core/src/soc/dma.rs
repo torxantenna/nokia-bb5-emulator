@@ -1,6 +1,6 @@
 //! General DMA channels at 0x20040780 + 0x480 + 0x400 * n; channel n uses interrupt n.
 
-use super::mmc;
+use super::{ccp, mmc};
 
 pub const CHANNELS: usize = 6;
 
@@ -66,7 +66,7 @@ impl Dma {
             (channel.done, channel.waiting) = (None, false);
             return (true, None);
         }
-        if channel.regs[SOURCE] == mmc::PORT || channel.regs[TARGET] == mmc::PORT {
+        if channel.regs[SOURCE] == mmc::PORT || channel.regs[TARGET] == mmc::PORT || channel.regs[SOURCE] == ccp::PORT {
             channel.waiting = true;
             return (true, None);
         }
@@ -79,6 +79,28 @@ impl Dma {
         let c = self.channels.iter().position(|c| c.waiting && c.regs[end] == mmc::PORT)?;
         self.channels[c].waiting = false;
         Some((c, self.channels[c].transfer()))
+    }
+
+    /// Whether a transfer waits for a picture from the camera.
+    pub fn wants_picture(&self) -> bool {
+        self.channels.iter().any(|c| c.waiting && c.regs[SOURCE] == ccp::PORT)
+    }
+
+    /// Take `words` words from the camera. Returns where they go, and how many of them. The firmware
+    /// asks for one more than a picture has, and tells from the rest whether it was complete; so the
+    /// transfer stays open.
+    pub fn take_picture(&mut self, words: u32, now: u64) -> Option<(u32, u32)> {
+        let c = self.channels.iter_mut().find(|c| c.waiting && c.regs[SOURCE] == ccp::PORT)?;
+        let target = c.regs[TARGET];
+        let left = c.regs[LAST] + 1;
+        let moved = words.min(left);
+        c.regs[TARGET] += moved * 4;
+        if moved < left {
+            c.regs[LAST] = left - moved - 1;
+        } else {
+            (c.waiting, c.done) = (false, Some(now));
+        }
+        Some((target, moved))
     }
 
     /// Finish a due transfer; true if there was one.

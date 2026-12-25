@@ -13,6 +13,7 @@ sound = ["dep:cpal"]
 bb5-fw.workspace = true
 bb5-core.workspace = true
 bb5-card.workspace = true
+bb5-photo.workspace = true
 cpal = { version = "0.18", optional = true }
 font8x8 = { version = "0.3", default-features = false }
 softbuffer = "0.4"

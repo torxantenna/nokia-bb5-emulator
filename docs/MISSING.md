@@ -47,10 +47,25 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 |---|---|
 | USB | No cable |
 | Bluetooth | No answer |
-| Camera (I2C address 0x10) | No answer |
 | Serial streams (ring DMA at 0x20042400) | Registers hold values, no data moves |
 | Lights | Shown. That BETTY's register 9 bit 7 is the keypad's light is inferred from when it goes on and off. Bit 9, a third light, was never seen in use. Without its light the screen is shown darker; how it looks on a real phone was not compared |
 | Vibration | Shown. The DSP drives the motor; its strength is ignored |
+
+## The camera
+
+An image processor that the firmware calls 0984 (ST), with a sensor behind it. Viewfinder, photos of every size, picture
+sequences and zoom work.
+
+| Missing or made up | Effect |
+|---|---|
+| Video compression, which the phone leaves to the DSP (Phonet resource 0xe8). We lack its program's messages | The recording screen counts, but after Stop or Pause the phone waits for ever; restart it. The voice recorder works, and records silence |
+| Documentation of the processor and its registers | Names and meanings come from the firmware's driver, see [memory-map.md](memory-map.md). Registers we do not know hold what was written |
+| Which sensor the phone has | We say ST 750 revision 3, one of 21 the firmware knows |
+| Pictures per second, speed of zoom, JPEG quality | 15, 3 % a picture, and 88 are ours |
+| White balance, effects, night mode, exposure, sharpness | Accepted without effect |
+| Webcam on the desktop | Pictures only |
+
+Photos look more colourful in the phone's viewer than in the viewfinder. The files are right; the phone's own viewer does that.
 
 ## The SIM card
 

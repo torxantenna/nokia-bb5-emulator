@@ -6,6 +6,7 @@
 use bb5_core::controls::CONTROLS;
 use bb5_core::frontend::{self, describe, Looks, Pace, Resumed, Slots};
 use bb5_core::sim::Sim;
+use bb5_core::soc::scene::Picture;
 use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
@@ -106,8 +107,9 @@ pub unsafe extern "C" fn start(zip: *mut u8, length: usize) -> u32 {
     with(|m| {
         m.pace = Pace::default();
         match result {
-            Ok((machine, version)) => {
+            Ok((mut machine, version)) => {
                 if let Some(old) = &mut m.machine {
+                    machine.soc.i2c.camera.scene = std::mem::take(&mut old.soc.i2c.camera.scene);
                     let old = Slots::take(old);
                     m.outside.card = old.card.or(m.outside.card.take());
                     m.outside.sim = old.sim.or(m.outside.sim.take());
@@ -227,12 +229,26 @@ pub extern "C" fn picture(display: usize) -> f64 {
 }
 
 /// How bright to show the displays in percent, plus 256 with the keypad lit, 512 while vibrating and 1024
-/// with a charger plugged in, and from bit 16 what is left in the battery, in percent.
+/// with a charger plugged in, 2048 while the phone looks through its camera, and from bit 16 what is left in the battery, in percent.
 #[no_mangle]
 pub extern "C" fn looks() -> u32 {
     with(|m| {
         let looks = m.machine.as_ref().map(Looks::of);
-        looks.map_or(100, |l| l.screen as u32 | (l.keypad as u32) << 8 | (l.vibrating as u32) << 9 | (l.charger as u32) << 10 | (l.battery as u32) << 16)
+        looks.map_or(100, |l| l.screen as u32 | (l.keypad as u32) << 8 | (l.vibrating as u32) << 9 | (l.charger as u32) << 10 | (l.camera as u32) << 11 | (l.battery as u32) << 16)
+    })
+}
+
+/// What the phone's camera sees: a picture as RGBA, or a drawn landscape if it has no size.
+///
+/// # Safety
+/// See `take`; the length is four times width times height.
+#[no_mangle]
+pub unsafe extern "C" fn show_camera(width: usize, height: usize, at: *mut u8) {
+    let picture = Picture::new(width, height, &take(at, width * height * 4));
+    with(|m| {
+        if let Some(machine) = &mut m.machine {
+            machine.soc.show_camera(picture);
+        }
     })
 }
 

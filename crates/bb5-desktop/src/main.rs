@@ -34,6 +34,7 @@ use winit::keyboard::{Key as Pressed, NamedKey};
 use winit::window::{Window, WindowId};
 
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
+                   [--camera PICTURE]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
@@ -45,9 +46,13 @@ A new phone has a made-up SIM card, kept as FIRMWARE.sim or in the file given wi
 contacts file (.vcf) on the window to put its contacts there. Without the window open, bb5 sim lists
 and changes them. The SIM's PIN is 0000, and not asked for.
 
+The phone's camera sees a drawn landscape, or the JPEG or PNG file given with --camera. Press Ctrl+K
+and drop a picture on the window to show it another; Ctrl+K again brings the landscape back.
+
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
-      Ctrl+I SIM card out or in | Ctrl+P charger in or out | Ctrl+up, down: battery fuller, emptier";
+      Ctrl+I SIM card out or in | Ctrl+P charger in or out | Ctrl+up, down: battery fuller, emptier
+      Ctrl+K picture for the camera";
 
 /// The firmware's key for a key on the keyboard.
 fn control(key: &Pressed) -> Option<&'static str> {
@@ -79,6 +84,7 @@ struct Wishes {
     card: Option<PathBuf>,
     sim: Option<PathBuf>,
     no_sim: bool,
+    camera: Option<PathBuf>,
 }
 
 struct Phone {
@@ -254,6 +260,8 @@ struct App {
     open: Option<PathBuf>,
     new: bool,
     wishes: Wishes,
+    /// The next file dropped is for the camera to see.
+    showing: bool,
     /// Files dropped on the window, which arrive one at a time.
     dropped: Vec<PathBuf>,
     phone: Option<Phone>,
@@ -272,10 +280,14 @@ struct App {
 impl App {
     fn open(&mut self, firmware: &Path, new: bool) {
         self.close();
+        let camera = self.wishes.camera.take();
         match Phone::open(firmware, new, std::mem::take(&mut self.wishes)) {
             Ok((phone, note)) => {
                 self.phone = Some(phone);
                 self.message = note;
+                if let Some(picture) = camera {
+                    self.show(&picture);
+                }
             }
             Err(e) => self.message = e,
         }
@@ -287,9 +299,23 @@ impl App {
         }
     }
 
+    fn show(&mut self, file: &Path) {
+        let Some(phone) = &mut self.phone else { return };
+        self.message = match bb5_photo::open(file) {
+            Ok(picture) => {
+                phone.machine.soc.show_camera(Some(picture));
+                format!("The camera sees {}.", file.file_name().unwrap_or_default().to_string_lossy())
+            }
+            Err(e) => e,
+        };
+    }
+
     /// A zip is firmware; anything else goes on the cards, once there is a phone.
     fn take_dropped(&mut self) {
         let files = std::mem::take(&mut self.dropped);
+        if std::mem::take(&mut self.showing) && self.phone.is_some() {
+            return self.show(&files[0]);
+        }
         let zip = files.iter().find(|f| self.phone.is_none() || f.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")));
         if let Some(zip) = zip {
             return self.open(zip, false);
@@ -388,6 +414,12 @@ impl ApplicationHandler for App {
                             self.message = phone.move_sim();
                         }
                     }
+                } else if self.ctrl && down && event.logical_key == Pressed::Character("k".into()) {
+                    if let (Some(phone), false) = (&mut self.phone, event.repeat) {
+                        self.showing = !self.showing && phone.machine.soc.i2c.camera.scene.picture.is_none();
+                        phone.machine.soc.show_camera(None);
+                        self.message = if self.showing { "Drop a picture here for the camera to see." } else { "The camera sees a landscape." }.into();
+                    }
                 } else if self.ctrl && down && event.logical_key == Pressed::Character("p".into()) {
                     if let (Some(phone), false) = (&mut self.phone, event.repeat) {
                         let soc = &mut phone.machine.soc;
@@ -481,8 +513,12 @@ fn main() {
         match arg.to_str() {
             Some("--new") => new = true,
             Some("--no-sim") => wishes.no_sim = true,
-            Some(what @ ("--card" | "--sim")) => {
-                let to = if what == "--sim" { &mut wishes.sim } else { &mut wishes.card };
+            Some(what @ ("--card" | "--sim" | "--camera")) => {
+                let to = match what {
+                    "--sim" => &mut wishes.sim,
+                    "--card" => &mut wishes.card,
+                    _ => &mut wishes.camera,
+                };
                 *to = args.next().map(PathBuf::from);
                 if to.is_none() {
                     eprintln!("{USAGE}");
@@ -500,6 +536,7 @@ fn main() {
         open,
         new,
         wishes,
+        showing: false,
         dropped: Vec::new(),
         phone: None,
         window: None,

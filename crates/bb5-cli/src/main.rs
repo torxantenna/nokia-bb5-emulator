@@ -21,12 +21,13 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
-                   [--sim FILE] [--no-sim] [--sim-log] [--clock TIME|now|none]
+                   [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
+--camera shows the phone's camera a JPEG or PNG file; without it, the camera sees a drawn landscape.
 A new phone has the computer's date and time; --clock gives another, as YYYY-MM-DD HH:MM in quotes, or none for the firmware's own.
 A phone started here has a new SIM, forgotten afterwards; --sim uses and updates one in a file, --no-sim leaves the slot empty.
 --save writes the whole phone at the end of the run and --load continues from it; --count still counts
@@ -226,6 +227,8 @@ fn run() -> Result<(), String> {
     let (mut sound, mut load, mut save, mut card) = (None, None, None, None);
     let mut heard = Vec::new();
     let (mut card_log, mut sim_log, mut no_sim, mut sim) = (false, false, false, None);
+    let mut camera = None;
+    let mut camera_log = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -316,6 +319,8 @@ fn run() -> Result<(), String> {
             "--no-sim" => no_sim = true,
             "--clock" => clock = Some(value()?),
             "--sim-log" => sim_log = true,
+            "--camera" => camera = Some(bb5_photo::open(value()?.as_ref())?),
+            "--camera-log" => camera_log = true,
             "--sound" => sound = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
             "--screens" => screens = Some(value()?),
@@ -364,6 +369,8 @@ fn run() -> Result<(), String> {
     m.soc.verbose = io && after <= m.soc.cycles;
     m.soc.mmc.verbose = io || card_log;
     m.soc.simif.verbose = io || sim_log;
+    m.soc.i2c.camera.verbose = io || camera_log;
+    m.soc.show_camera(camera);
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));

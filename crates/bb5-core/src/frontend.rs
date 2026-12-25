@@ -49,13 +49,22 @@ pub struct Looks {
     pub battery: u8,
     /// A charger is plugged in.
     pub charger: bool,
+    /// The phone is looking through its camera.
+    pub camera: bool,
 }
 
 impl Looks {
     pub fn of(m: &Machine) -> Looks {
         let cbus = &m.soc.cbus;
         let light = cbus.screen_light() as u32 * 45 / 127;
-        Looks { screen: 55 + light as u8, keypad: cbus.keypad_light(), vibrating: !cbus.off && m.soc.dsp.vibrating, battery: cbus.battery.percent() as u8, charger: cbus.charger() }
+        Looks {
+            screen: 55 + light as u8,
+            keypad: cbus.keypad_light(),
+            vibrating: !cbus.off && m.soc.dsp.vibrating,
+            battery: cbus.battery.percent() as u8,
+            charger: cbus.charger(),
+            camera: !cbus.off && m.soc.camera_in_use(),
+        }
     }
 }
 
