@@ -114,11 +114,14 @@ const pixels = page => page.evaluate(() => {
     await page.screenshot({ path: path.join(out, 'restarted.png') });
     // Files from the computer, and back.
     const photo = path.join(out, 'answered.png');
-    await page.setInputFiles('#add-files', [photo]);
-    await status('1 file added');
+    const game = path.join(out, 'game.jar');
+    fs.writeFileSync(game, 'not a real program');
+    await page.setInputFiles('#add-files', [photo, game]);
+    await status('2 files added');
     await page.reload();
     await status('Continued');
     check((await files()).some(name => name.startsWith('Images/answered.png')), 'an added file is there after a reload');
+    check((await files()).some(name => name.startsWith('Games/game.jar')), 'and a program went to the games');
     const download = page.waitForEvent('download');
     await page.click('#files button:has-text("answered.png")');
     check(fs.readFileSync(await (await download).path()).equals(fs.readFileSync(photo)), 'and comes back as it was');

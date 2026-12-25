@@ -78,25 +78,17 @@ Reading, writing, renaming, deleting and formatting work with cards of up to 2 G
 
 ## Java games and apps
 
-The phone's own Java runs: the engine (CLDC 1.1, MIDP 2.1) starts MIDlets, and the unsigned built-ins
-(Calculator, Converter, World clock) open and work. A new phone takes the computer's date and time, so the
-clock is right and no date screen appears (see [pm-fields.md](pm-fields.md)). Your own `.jar`/`.jad` apps
-install from the memory card and run in the untrusted domain, as on a real phone.
+The phone's own Java (CLDC 1.1, MIDP 2) runs the unsigned programs in the firmware (Calculator, Converter, World clock) and
+programs of your own from the memory card. A small test program (`tools/midlet`) draws, reads keys, plays a tone and
+keeps a record that is still there after a restart.
 
-The twelve preloaded Cingular apps — the games (Tetris, Midnight Pool 3D, BrainChallenge, FF Fugitive 3D,
-World Poker Tour) and the network apps (Billboard, MySpace, MobiTV, XM Radio, MusicID, My-Cast, Mobile IM) —
-cannot be launched. They are signed, and the phone refuses them with "Certificate not on phone or Smart Chip".
-
-| Missing | Effect | Why it cannot be stood in for |
-|---|---|---|
-| The Cingular root certificates ("Cingular Preferred Root CA", "Cingular Trusted Root CA"), which lived in the permanent memory we do not have | The preloaded games and operator apps will not start | Each app carries its own chain, leaf → intermediate ("Cingular Preferred/Trusted CA"). The phone verifies that much and then looks in its root store for the **root** above the intermediate, by name (`30cfcc3f…` = SHA-1 of the root's distinguished name). The dump's store holds only GTE, Entrust, Baltimore, RSA and Nokia; the Cingular roots are absent. Nothing can supply them soundly: verifying the intermediate's signature needs the root's public key, which is not in the dump, and the phone re-checks the signature against whatever anchor it is given, so a forged or substituted anchor only turns the refusal into "Invalid application". Injecting the intermediate as its own anchor does not help — the phone has already consumed it from the app's chain and requires the level above. The signing certificates had also all expired by 2017 (leaf) and 2023 (intermediate), so even with the root they would need the clock set back |
-
-Making the preloaded apps run would therefore mean overriding the phone's trust decision inside the emulator
-(reporting the root as present and skipping the signature check for the preloaded apps). That is a deliberate
-departure that belongs in `hle.rs`, gated to the firmware's own content area, and is not done here: there is
-no trusted app in this dump to copy the "operator-trusted" verdict from, so the override would be guesswork.
-A permanent-memory or certificate backup of an RM-289, with the Cingular roots, would remove the need for any
-of it. Your own apps do not depend on this.
+| Missing or open | Effect |
+|---|---|
+| The root certificates "Cingular Preferred Root CA" and "Cingular Trusted Root CA" | The signed programs in the firmware do not open: BrainChallenge, FF Fugitive 3D, Midnight Pool 3D, Tetris, World Poker Tour, Billboard, MusicID, MySpace Mobile, My-Cast 5 Weather and XM Radio. The phone says "Certificate not on phone or Smart Chip". The roots are not in the firmware; they were probably in the permanent memory, so a backup of it could bring them. The programs' own certificates ran out between 2013 and 2017, so the phone's date may have to be set back as well |
+| Length of `Manager.playTone` | The pitch is right, but a tone lasts a quarter of the time asked for, and lengths from 2.56 s start again from zero. The firmware works out the length by itself, from nothing we supply that we know of; whether a real phone does the same is unknown. Java's clock and `Thread.sleep` are right |
+| Speed of a real phone | The test program, which redraws its whole screen each time, reaches 48 pictures a second. A real phone's processor runs at 224 MHz and we count 96 million instructions a second, so heavy games may be slower here, or not: nothing was compared |
+| Jazelle, the processor's own Java mode | Reported as absent; the firmware then interprets programs in software |
+| Network | Programs that need it have nothing to connect to |
 
 ## Not tested
 
@@ -104,4 +96,5 @@ of it. Your own apps do not depend on this.
   standard's frequencies; nobody has listened to it yet.
 - Sound on a real device: the desktop version was tried with a virtual one.
 - The desktop version on Windows and macOS.
+- Other Java programs than our own test program and the ones in the firmware.
 - Real phones for comparison. Every claim here comes from the firmware's behaviour.

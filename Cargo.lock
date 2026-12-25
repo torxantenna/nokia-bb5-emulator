@@ -132,6 +132,7 @@ name = "bb5-card"
 version = "0.1.0"
 dependencies = [
  "bb5-core",
+ "bb5-fw",
  "fatfs",
 ]
 

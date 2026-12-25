@@ -67,6 +67,7 @@ choose otherwise under Menu, Addr. Book, Settings, Memory in use, where the SIM 
 In the browser, use the buttons under "Memory card". On the desktop, drop files on the window; the card is kept beside the
 zip, as `firmware.card`, and `--card FILE` uses another card image. Pictures, music and videos go into the card's `Images`,
 `Music` and `Videos` folders. On the phone they are under Menu, My Stuff, Tones & Graphics, MEMORY CARD.
+Java programs go into `Games`; see below.
 
 The phone looks for a card only when it starts, so it starts again after each change made from outside. To get files off
 the card on the desktop, close the window first:
@@ -76,6 +77,21 @@ cargo run --release -p bb5-cli -- card list firmware.card
 ```
 ```bash
 cargo run --release -p bb5-cli -- card get firmware.card Images/photo.jpg
+```
+
+## Java games and apps
+
+Add a `.jar` file made for phones like this one (MIDP 2.0, 240 x 320 screen) to the memory card; its `.jad` is not needed. On
+the phone, open Menu, My Stuff, Games & Apps, MEMORY CARD, Games, and then the program. It runs from the card, without
+being installed, and keeps its saved data beside it in an `.rms` file.
+
+Most of the games that came with the phone do not open, because the certificates they are checked against are not in the
+firmware. [docs/MISSING.md](docs/MISSING.md) lists them and says why.
+
+`tools/midlet` holds the source of a small test program. With a JDK (tried with 21), this builds `target/midlet/check.jar`:
+
+```bash
+tools/midlet/build.sh
 ```
 
 ## Keys
@@ -89,8 +105,9 @@ Chip?"; press OK. Like the real one, it locks its keys when left alone for a whi
 ## Speed
 
 The emulator counts 96 million instructions as one second of the phone's time. On the 4-core cloud machine it was
-developed on, both versions reach 70 to 100 million a second, so start-up runs a little slow at times and everything after
-it at full speed.
+developed on, both versions reach 70 to 100 million a second, so start-up runs a little slow at times and most
+things after it at full speed. A Java program that never rests keeps the phone's processor busy all the time: our test
+program, which redraws without a pause, ran at 57 million a second there, or 60% of full speed.
 
 ## Command line
 
@@ -110,6 +127,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 | `crates/bb5-core` | CPU, devices, SIM card, DSP stand-in, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [feature ideas](docs/ROADMAP.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
+| `tools/midlet` | A Java test program for the phone |
 
 ## Tests
 
@@ -121,4 +139,4 @@ BB5_FIRMWARE=/path/to/firmware.zip node web/test.js
 ```
 
 The second needs `web/build.sh`, `cargo build --release` and Playwright; it compares the browser with a native run.
-Without `BB5_FIRMWARE`, tests that need the firmware are skipped.
+Without `BB5_FIRMWARE`, tests that need the firmware are skipped. The Java test also needs `tools/midlet/build.sh`.

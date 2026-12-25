@@ -253,6 +253,7 @@ pub fn place(name: &str) -> String {
         "jpg" | "jpeg" | "png" | "gif" | "bmp" | "wbmp" => "Images/",
         "mp3" | "aac" | "m4a" | "amr" | "awb" | "wma" | "mid" | "midi" | "wav" => "Music/",
         "3gp" | "3gpp" | "3g2" | "mp4" => "Videos/",
+        "jar" | "jad" => "Games/",
         _ => "",
     };
     format!("{folder}{name}")
@@ -364,6 +365,7 @@ mod tests {
         assert_eq!((d.date.year, d.date.month, d.date.day, d.time.hour, d.time.sec), (2000, 2, 29, 23, 59));
         assert!(date(0).is_none() && date(-1).is_none() && date(i64::MAX / 2).is_none());
         assert_eq!((&*place("A.JPG"), &*place("b.mp3"), &*place("notes")), ("Images/A.JPG", "Music/b.mp3", "notes"));
+        assert_eq!((&*place("Game.jar"), &*place("game.JAD")), ("Games/Game.jar", "Games/game.JAD"));
     }
 
     #[test]

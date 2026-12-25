@@ -7,3 +7,6 @@ publish.workspace = true
 [dependencies]
 bb5-core.workspace = true
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
+
+[dev-dependencies]
+bb5-fw.workspace = true
