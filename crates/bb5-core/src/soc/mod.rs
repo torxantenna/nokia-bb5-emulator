@@ -3,6 +3,7 @@
 //! No public register documentation exists. Everything here was recovered from the firmware; see
 //! docs/memory-map.md for the evidence behind each block.
 
+pub mod battery;
 pub mod cbus;
 pub mod dma;
 pub mod dsp;
@@ -326,6 +327,12 @@ impl Soc {
 
     pub fn set_power_key(&mut self, down: bool) {
         self.cbus.set_power_key(down);
+        self.wires();
+    }
+
+    /// Plug a charger in, or pull it out.
+    pub fn set_charger(&mut self, plugged: bool) {
+        self.cbus.set_charger(plugged);
         self.wires();
     }
 

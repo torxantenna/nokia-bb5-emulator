@@ -102,6 +102,10 @@ impl Picture {
             }
             line.push_str(&word);
         }
+        if let Some(looks) = looks {
+            self.text(SIDE, HEIGHT - MARGIN - 20, &format!("Battery {} %", looks.battery));
+            self.text(SIDE, HEIGHT - MARGIN - 8, if looks.charger { "Charger in" } else { "" });
+        }
         self.shown = Some(now);
         true
     }

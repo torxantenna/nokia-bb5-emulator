@@ -109,6 +109,13 @@ const pixels = page => page.evaluate(() => {
     await page.screenshot({ path: path.join(out, 'answered.png') });
     await exact(LATER + 96e6 * 28);
     check(await lit() === '55% ', 'and they go out by themselves');
+    await page.fill('#battery-level', '40');
+    await page.click('#charger');
+    await exact(LATER + 96e6 * 33);
+    check(await page.textContent('#battery-state') === '40 %, charger plugged in', 'the battery level and the charger can be set');
+    check((await lit()).startsWith('100%'), 'and the phone lights up for its charger');
+    await page.locator('#battery').screenshot({ path: path.join(out, 'battery.png') });
+    await page.click('#charger');
     // The Restart button keeps the flash and starts at the beginning.
     await page.click('#restart');
     await status('The phone is on');

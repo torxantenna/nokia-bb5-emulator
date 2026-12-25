@@ -6,7 +6,6 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Charger and battery | Plug in a charger and set the battery level | Small to medium. The charging circuit is undocumented |
 | Camera | A webcam or a picture as the phone's camera | Medium to large. Little is known about the hardware |
 | Pretend network | Signal bars and an operator name, then texts and calls between the emulator and the computer | Very large. It needs a stand-in for the whole radio side. The SIM card it depends on is done |
 
@@ -27,3 +26,4 @@ Bluetooth and USB: a lot of work for little to see on screen.
 - Java games and apps of your own, from the memory card, and a clock that starts with the computer's time. The signed games in the
   firmware still need certificates that we lack
 - Lights and vibration: the screen dims, the keypad glows and the phone shakes
+- Battery and charger: set the level, plug the charger in, and the phone charges, warns and switches itself off

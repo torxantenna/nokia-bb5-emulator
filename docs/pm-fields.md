@@ -17,7 +17,8 @@ A descriptor holds a pointer to the table of defaults at +8 (pointer and size fo
 ## In flash
 
 Records follow one another in 128 KB sectors, at 0-0x3e0000 and 0x23c0000-0x2420000 of the area; the space between holds
-file systems. A sector starts with `f0 f0 03 00 ff ff ff fc 00 00 00 00` when empty (`cc` in place of `fc` once in use)
+file systems. Blocks 1, 4, 7, 88, 120, 208, 218, 308, 309, 341 and 356, factory data by the look of them, are found only in
+the second range, and all others only in the first. A sector starts with `f0 f0 03 00 ff ff ff fc 00 00 00 00` when empty (`cc` in place of `fc` once in use)
 and ends with `f0 f0`. A record has a 16-byte header: state (`ff` valid, `cc` replaced), `30`, block and record as 16-bit
 numbers, `ff ff`, the length, and the length plus 16; the data follows, padded to an even length. The firmware keeps
 written records in memory for a while before it puts them in flash.
@@ -26,6 +27,7 @@ written records in memory for a while before it puts them in flash.
 
 | Block | Record | Meaning | Basis |
 |---|---|---|---|
+| 7 | 0 | Voltage calibration: zero offset and gain, two big-endian 16-bit numbers. The firmware's own default is 0 and 13196, for 1.3196 mV a step | Loader at `f02a7264`; `pm.rs` writes the default for a new phone |
 | 8 | 0, 1 | Date and time and a copy, 12 bytes: second of the day, the day as seconds from 1980-01-01, and 4 once set (2 for the default). When the two differ the time counts as lost. The time of day itself comes from AVILMA's clock | Clock code around `f01b408a`; `pm.rs` writes them for a new phone |
 | 8 | 7 | Alarm time in seconds (0x1a5e0 for none) and the clock's calibration byte. When AVILMA disagrees, the phone asks for date and time | Same |
 | 8 | others | Used by the clock and alarm code | Same |

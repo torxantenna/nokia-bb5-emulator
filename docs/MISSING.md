@@ -11,7 +11,8 @@ our version, not that we know the hardware does the same.
 | Boot ROM (0x0 at reset), including the secure services that PRIMAPP and the PA_* programs call | Starting begins at NOLO. No signature is checked | `hle.rs`: service 0x14 always succeeds, PA_CRYPT works with a key of our own, other services report failure | Dump from a phone that allows it; none is known to us |
 | NPC (flash 0x20000), HWC (0x25000), R&D (0x2a000) and CCC (0x30000) certificates | No real IMEI, product code or hardware data; security programs refuse | The areas read as erased | Certificate backup of an RM-289 |
 | Permanent memory (PM), flash 0x01be0000, 36,992 KB | The phone behaves as one that was never set up. No factory tuning, no user data | Starts erased; the firmware formats it and writes defaults. See [pm-fields.md](pm-fields.md) | PM backup or full flash dump of an RM-289 |
-| Battery and temperature calibration (part of PM) | Battery level and temperatures are made up | Every analogue input reads 640; the phone shows a full battery | As above, and measured voltages |
+| Voltage calibration (part of PM) | Without any the phone refuses every charger | A record with the values of an ideal phone, which the firmware also has (block 7; see [pm-fields.md](pm-fields.md)) | As above |
+| Battery and charger | The phone measures and charges a made-up pair | A battery of 1020 mAh with a plausible voltage curve, fitted to where the phone changes its bars; 500 mA from a 5 V charger; made-up consumption; always 23 °C. While the phone is off, the battery neither fills nor empties. So an empty phone does not start on its charger, as a real one would after a while | Measurements on a real phone |
 | Firmware 05.00 | Not tried | The update `.exe` was left unopened | Unpack it, if wanted |
 
 ## Chips without documentation
@@ -22,7 +23,7 @@ our version, not that we know the hardware does the same.
 | Speed | NOLO sets the MCU to 224 MHz | We run one instruction per cycle at 96 MHz. Memory waits, caches, DMA speed and flash erase time are not measured |
 | Jazelle (Java in hardware) | Reported as absent, so Java runs in software | Whether the real chip has it switched on |
 | AVILMA (N2200) | Clock with alarm and calibration, SIM supply and timer, interrupts, power key, watchdog power-off | Watchdog counting, most registers. Status bit 13 of the SIM slot is inferred. An alarm does not switch the phone on |
-| BETTY (N2300) | Version, voltages stored, conversions answered, current measurement | Charging. The current unit of 250 ms is assumed and the result is always zero |
+| BETTY (N2300) | Version, voltages stored, conversions answered, current measurement | The unit of 250 ms for the length of current measurements is assumed. The charger's signal is an on/off strength; how the chip limits the voltage is guessed |
 | Display drivers (panels ACX559AKM-7 and CL700AQD-A) | MIPI DCS commands; picture formats and orientation right for both | Makers' IDs, commands 0x26 and 0x2d, exact refresh rate (60 Hz assumed). The firmware reports "QVGA LCD DMA TIMEOUT!!!" once or twice per start |
 | Keys | All digits, navigation, soft keys, send, end, volume, fold | Matrix numbers 8 and 25 both open the browser; 15 and 20 do nothing visible at the idle screen (camera or push-to-talk?) |
 

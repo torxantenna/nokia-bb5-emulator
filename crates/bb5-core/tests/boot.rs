@@ -51,6 +51,24 @@ fn starts_with_a_sim_card() {
     assert!(m.soc.simif.commands > 300, "{} commands to the card", m.soc.simif.commands);
     // It keeps what the phone knows of the network on the card, and the contacts are untouched.
     assert_eq!(m.soc.simif.sim.as_ref().unwrap().contacts().len(), 1);
+    battery_and_charger(&mut m);
+}
+
+fn battery_and_charger(m: &mut Machine) {
+    let now = m.soc.cycles as f64 / CPU_HZ as f64;
+    m.soc.cbus.battery.set_percent(30);
+    m.soc.set_charger(true);
+    // It measures the charger, finds it good and switches the current on.
+    run_to(m, now + 5.0);
+    assert!(m.soc.cbus.current() < -200, "{} mA", m.soc.cbus.current());
+    m.soc.set_charger(false);
+    m.soc.cbus.battery.set_percent(0);
+    let mut seconds = 0;
+    while m.run(CPU_HZ) == Stop::Budget {
+        seconds += 1;
+        assert!(seconds < 90, "it did not switch itself off");
+    }
+    assert!(m.soc.cbus.off);
 }
 
 #[test]

@@ -20,7 +20,7 @@ function press(name, down) {
 }
 
 const size = bytes => bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(bytes < 10 << 20 ? 1 : 0)} MB` : `${Math.ceil(bytes / 1024)} KB`;
-let hasCard = false, hasSim = false;
+let hasCard = false, hasSim = false, sliding = false;
 
 const handle = {
   controls({ lines }) {
@@ -45,14 +45,18 @@ const handle = {
   },
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
-    $('tools').hidden = $('card').hidden = $('sim').hidden = false;
+    $('tools').hidden = $('battery').hidden = $('card').hidden = $('sim').hidden = false;
     say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; it is ready in about 45 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
     const { width, height } = screens[display].canvas;
     screens[display].putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0);
   },
-  looks({ screen, keypad, vibrating }) {
+  looks({ screen, keypad, vibrating, charger, battery }) {
+    $('battery-state').textContent = `${battery} %${charger ? ', charger plugged in' : ''}`;
+    if (!sliding) $('battery-level').value = battery;
+    $('charger').textContent = charger ? 'Unplug charger' : 'Plug charger in';
+    $('charger').onclick = () => send('charger', { plugged: !charger });
     document.body.style.setProperty('--light', `${screen}%`);
     $('keys').classList.toggle('lit', keypad);
     const phone = document.querySelector('.phone');
@@ -180,6 +184,11 @@ $('open-card').onchange = ({ target }) => {
   }
 };
 $('export-card').onclick = () => send('export-card');
+$('battery-level').oninput = ({ target }) => {
+  sliding = true;
+  send('battery', { percent: +target.value });
+};
+$('battery-level').onchange = () => { sliding = false; };
 $('save').onclick = () => { say('Saving…'); send('save'); };
 document.addEventListener('visibilitychange', () => document.hidden && send('save', { quiet: true }));
 // Browsers allow sound only after the page has been used, so it starts with the first key or click.
@@ -223,7 +232,7 @@ addEventListener('keydown', event => {
   press(name, true);
 });
 // Else the next Enter, meant for the phone, would press the page's button again.
-addEventListener('click', event => event.detail && event.target.closest('#tools button')?.blur());
+addEventListener('click', event => event.detail && event.target.closest('#tools button, #charger')?.blur());
 addEventListener('keyup', event => named(event) && press(named(event), false));
 // A key let go while the page has no focus would stay down.
 addEventListener('blur', () => [...held].forEach(name => press(name, false)));

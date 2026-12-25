@@ -20,6 +20,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
                    [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
+                   [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
                    [--sim FILE] [--no-sim] [--sim-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
@@ -140,6 +141,8 @@ enum Input {
     Power(bool),
     /// Raise an interrupt in a power-management chip.
     Chip(usize, usize),
+    Battery(u32),
+    Charger(bool),
     CardOut,
     /// Put a card in: this one, or the one taken out.
     CardIn(Option<bb5_core::soc::sd::Card>),
@@ -259,6 +262,18 @@ fn run() -> Result<(), String> {
                 let pin = pin.parse().ok().filter(|&p| p < 96).ok_or("bad pin")?;
                 inputs.push((cycles(at)?, Input::Pin(pin, level == "1")));
             }
+            "--battery" => {
+                let v = value()?;
+                let (percent, at) = v.split_once('@').unwrap_or((&v, "0"));
+                let percent = percent.parse().ok().filter(|&p| p <= 100).ok_or("--battery PERCENT[@SECONDS]")?;
+                inputs.push((cycles(at)?, Input::Battery(percent)));
+            }
+            "--charger" => {
+                let v = value()?;
+                let (plug, at) = v.split_once('@').unwrap_or((&v, "0"));
+                let plugged = ["out", "in"].iter().position(|&p| p == plug).ok_or("--charger in|out[@SECONDS]")?;
+                inputs.push((cycles(at)?, Input::Charger(plugged == 1)));
+            }
             "--chip-interrupt" => {
                 let v = value()?;
                 let (which, at) = v.split_once('@').ok_or("--chip-interrupt CHIP:BIT@SECONDS")?;
@@ -367,6 +382,8 @@ fn run() -> Result<(), String> {
             match input {
                 Input::Pin(pin, level) => m.soc.set_pin(pin, level),
                 Input::Chip(chip, bit) => m.soc.raise_chip_interrupt(chip, bit),
+                Input::Battery(percent) => m.soc.cbus.battery.set_percent(percent),
+                Input::Charger(plugged) => m.soc.set_charger(plugged),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),
                 Input::CardIn(other) => {
                     if let Some(card) = other.or(pulled.take()) {

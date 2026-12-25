@@ -1,5 +1,6 @@
 //! CBUS controller (0x2003_0700) with the AVILMA and BETTY power-management chips behind it.
 
+use super::battery::Battery;
 use super::timer::{CPU_HZ, SLEEP_HZ};
 
 pub const AVILMA: usize = 1;
@@ -7,10 +8,15 @@ pub const BETTY: usize = 2;
 /// Interrupt status, the same number in both chips, and each chip's mask register.
 const IRQ_STATUS: usize = 1;
 const IRQ_MASK: [(usize, usize); 2] = [(AVILMA, 2), (BETTY, 3)];
-/// BETTY battery current measurement: start bit in `CURRENT_CONTROL`, length in `CURRENT_TIMER`.
+/// BETTY charging: strength of the current from the charger, 0 to 255, and in `CURRENT_CONTROL` a switch.
+const CHARGE: usize = 0x04;
+const CHARGE_ON: u16 = 1;
+/// BETTY battery current measurement: start bit in `CURRENT_CONTROL`, length in `CURRENT_TIMER`, and the
+/// result, signed, in fifths of a milliampere out of the battery. Repeats until the bit is cleared.
 const CURRENT_CONTROL: usize = 0x08;
 const CURRENT_START: u16 = 1 << 6;
 const CURRENT_TIMER: usize = 0x0c;
+const CURRENT: usize = 0x0d;
 const CURRENT_IRQ: u16 = 1 << 7;
 /// BETTY's lights: the screen's brightness, and switches for the screen and the keypad.
 const BRIGHTNESS: usize = 0x05;
@@ -55,14 +61,25 @@ const SIM_SLOT_CLOSED: u16 = 1 << 13;
 /// High while the power key is up. A press also raises interrupt 15 (bit 0).
 const POWER_KEY_UP: u16 = 1 << 5;
 const POWER_KEY_IRQ: u16 = 1;
-const ADC_BATTERY: usize = 8;
+/// A charger is plugged in. A change raises interrupt 1.
+const CHARGER: u16 = 1 << 12;
+const CHARGER_IRQ: u16 = 1 << 1;
 const ADC_BSI: usize = 1;
+const ADC_TEMPERATURE: usize = 2;
+const ADC_CHARGER: usize = 3;
+const ADC_BATTERY: usize = 8;
+/// The battery's resistor that tells its type. A guess that the firmware takes for a battery it knows.
+const BSI: u16 = 640;
+/// The battery at 23 °C; the firmware charges between -30 and 80.
+const ROOM: u16 = 340;
+/// 5.0 V, as Nokia's chargers with the small plug give. The firmware takes 4.6 to 5.25 V for one of
+/// those; it tests anything higher for other kinds, and complains if it knows none like it.
+const FIVE_VOLTS: u16 = 385;
 
 #[derive(Clone)]
 pub struct Cbus {
     data: u32,
-    /// 10-bit results by ADC channel.
-    pub adc: [u16; 16],
+    pub battery: Battery,
     registers: [u32; 0x40],
     /// Chip registers, indexed by slave address and register number.
     pub chip: [[u16; 32]; 8],
@@ -87,10 +104,7 @@ impl Default for Cbus {
         // BETTY 2.1.
         chip[BETTY][0] = 0x0b21;
         chip[AVILMA][STATUS] = BATTERY_PRESENT | POWER_KEY_UP | SIM_SLOT_CLOSED;
-        let mut adc = [0; 16];
-        adc[ADC_BATTERY] = 640;
-        adc[ADC_BSI] = 640;
-        Cbus { data: 0, adc, registers: [0; 0x40], chip, current_due: None, sim_due: None, clock: 0, clock_due: CPU_HZ, off: false, touched: Default::default() }
+        Cbus { data: 0, battery: Battery::default(), registers: [0; 0x40], chip, current_due: None, sim_due: None, clock: 0, clock_due: CPU_HZ, off: false, touched: Default::default() }
     }
 }
 
@@ -127,10 +141,40 @@ impl Cbus {
         let v = self.chip[slave][reg];
         match (slave, reg) {
             // The channel stays in bits 10-13; the conversion result replaces the rest.
-            (AVILMA, ADC) => v & 0x3c00 | self.adc[(v >> 10 & 15) as usize],
+            (AVILMA, ADC) => v & 0x3c00 | self.measure((v >> 10 & 15) as usize),
+            (BETTY, CURRENT) => (self.current() * 5) as u16,
             (AVILMA, CLOCK_DAY) => (((self.clock / 86_400) << 8) | (self.clock % 60)) as u16,
             (AVILMA, CLOCK_HOUR) => (((self.clock / 3600 % 24) << 8) | (self.clock / 60 % 60)) as u16,
             _ => v,
+        }
+    }
+
+    /// 10-bit result of a voltage measurement.
+    fn measure(&self, channel: usize) -> u16 {
+        match channel {
+            ADC_BSI => BSI,
+            ADC_TEMPERATURE => ROOM,
+            ADC_CHARGER if self.charger() => FIVE_VOLTS,
+            ADC_BATTERY => self.battery.measure(self.current()),
+            _ => 0,
+        }
+    }
+
+    /// What flows out of the battery, in milliamperes; negative while it charges.
+    pub fn current(&self) -> i32 {
+        let used = Battery::used(self.screen_light(), self.keypad_light());
+        let on = self.charger() && self.chip[BETTY][CURRENT_CONTROL] & CHARGE_ON != 0;
+        used - if on { self.battery.taken(self.chip[BETTY][CHARGE] as u8) } else { 0 }
+    }
+
+    pub fn charger(&self) -> bool {
+        self.chip[AVILMA][STATUS] & CHARGER != 0
+    }
+
+    pub fn set_charger(&mut self, plugged: bool) {
+        if plugged != self.charger() {
+            self.chip[AVILMA][STATUS] ^= CHARGER;
+            self.chip[AVILMA][IRQ_STATUS] |= CHARGER_IRQ;
         }
     }
 
@@ -141,12 +185,13 @@ impl Cbus {
 
     /// The chips as they are after a reset at `now`; the clock goes on.
     pub fn restarted(&self, now: u64) -> Self {
-        let mut new = Cbus { adc: self.adc, clock: self.clock, clock_due: self.clock_due, ..Default::default() };
+        let mut new = Cbus { battery: self.battery.clone(), clock: self.clock, clock_due: self.clock_due, ..Default::default() };
         // The clock's own registers stay powered. The firmware takes a changed alarm to mean that the
         // clock had stopped, and asks for the time again.
         for reg in [CLOCK_ALARM, CLOCK_TRIM] {
             new.chip[AVILMA][reg] = self.chip[AVILMA][reg];
         }
+        new.chip[AVILMA][STATUS] |= self.chip[AVILMA][STATUS] & CHARGER;
         // Seconds that passed while the phone was off.
         new.run(now);
         new.chip[AVILMA][IRQ_STATUS] = 0;
@@ -176,10 +221,11 @@ impl Cbus {
         self.current_due.into_iter().chain(self.sim_due).chain([self.clock_due]).min()
     }
 
-    /// Finish whatever has run its time. The current measured stays 0: nothing is drawn.
+    /// Finish whatever has run its time.
     pub fn run(&mut self, now: u64) {
         if self.current_due.is_some_and(|due| now >= due) {
-            self.current_due = None;
+            // It goes on measuring until stopped.
+            self.current_due = Some(now + self.current_time());
             self.chip[BETTY][IRQ_STATUS] |= CURRENT_IRQ;
         }
         if self.sim_due.is_some_and(|due| now >= due) {
@@ -188,6 +234,7 @@ impl Cbus {
         }
         if now >= self.clock_due {
             self.clock_due += CPU_HZ;
+            self.battery.second(self.current());
             // The day counter has eight bits.
             self.clock = (self.clock + 1) % (256 * 86_400);
             let mut events = SECOND_IRQ;
@@ -224,6 +271,10 @@ impl Cbus {
         }
     }
 
+    fn current_time(&self) -> u64 {
+        self.chip[BETTY][CURRENT_TIMER].max(1) as u64 * CURRENT_UNIT
+    }
+
     fn sim_time(count: u16) -> u64 {
         count as u64 * CPU_HZ / SLEEP_HZ
     }
@@ -233,7 +284,7 @@ impl Cbus {
             if v & CURRENT_START == 0 {
                 self.current_due = None;
             } else if self.chip[BETTY][reg] & CURRENT_START == 0 {
-                self.current_due = Some(now + self.chip[BETTY][CURRENT_TIMER].max(1) as u64 * CURRENT_UNIT);
+                self.current_due = Some(now + self.current_time());
             }
         }
         // The start bit is often written back unchanged while others change; only setting it, or a
@@ -265,7 +316,7 @@ impl Cbus {
     }
 }
 
-crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, clock, clock_due, off } skip { touched });
+crate::state::state!(Cbus { data, battery, registers, chip, current_due, sim_due, clock, clock_due, off } skip { touched });
 
 #[cfg(test)]
 mod tests {
@@ -317,6 +368,43 @@ mod tests {
         write(&mut c, SIM_CONTROL, SIM_TIMER_START | SIM_TIMER_SILENCE, CPU_HZ + 5);
         c.sim_byte(CPU_HZ + 5);
         assert_eq!(c.sim_due, due.map(|due| due + 5));
+    }
+
+    #[test]
+    fn charging_follows_the_plug_and_the_switch() {
+        let mut c = Cbus::default();
+        c.battery.set_percent(50);
+        assert_eq!(c.measure(ADC_CHARGER), 0);
+        c.set_charger(true);
+        assert_eq!(c.chip[AVILMA][IRQ_STATUS], CHARGER_IRQ);
+        assert_eq!(c.measure(ADC_CHARGER), FIVE_VOLTS);
+        assert!((c.chip_read(BETTY, CURRENT) as i16) > 0);
+        let resting = c.measure(ADC_BATTERY);
+        c.chip_write(BETTY, CHARGE, 0xff, 0);
+        c.chip_write(BETTY, CURRENT_CONTROL, CHARGE_ON, 0);
+        assert!((c.chip_read(BETTY, CURRENT) as i16) < -2000);
+        assert!(c.measure(ADC_BATTERY) > resting);
+        for second in 1..=3600 {
+            c.run(second * CPU_HZ);
+        }
+        assert!(c.battery.percent() > 80);
+        // A reset leaves the plug in and the battery as it is; the switch is off then.
+        let c = c.restarted(3600 * CPU_HZ);
+        assert!(c.charger() && c.battery.percent() > 80 && c.current() > 0);
+    }
+
+    #[test]
+    fn current_is_measured_until_stopped() {
+        let mut c = Cbus::default();
+        c.chip_write(BETTY, CURRENT_TIMER, 1, 0);
+        c.chip_write(BETTY, CURRENT_CONTROL, CURRENT_START, 0);
+        for n in 1..=3 {
+            c.run(n * CURRENT_UNIT);
+            assert_eq!(c.chip[BETTY][IRQ_STATUS], CURRENT_IRQ);
+            c.chip_write(BETTY, IRQ_STATUS, CURRENT_IRQ, 0);
+        }
+        c.chip_write(BETTY, CURRENT_CONTROL, 0, 0);
+        assert_eq!(c.current_due, None);
     }
 
     #[test]
