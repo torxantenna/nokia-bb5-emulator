@@ -65,6 +65,18 @@ impl Machine {
         }
     }
 
+    /// Give a new phone the date and time, as though its clock had been set and kept running:
+    /// `local` counts seconds from 1970-01-01 in local time. Only before the phone first starts; returns
+    /// false, changing nothing, if its permanent memory already holds anything.
+    pub fn set_clock(&mut self, local: i64) -> bool {
+        if !crate::pm::set_clock(&mut self.soc.nor.bytes, local) {
+            return false;
+        }
+        self.soc.nor.dirty.extend(crate::pm::changed_blocks());
+        self.soc.cbus.keep_clock(local.rem_euclid(86_400) as u32);
+        true
+    }
+
     /// The whole phone, to continue from later.
     pub fn save(&self) -> Vec<u8> {
         let mut plain = Vec::new();

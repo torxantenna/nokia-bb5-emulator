@@ -14,11 +14,19 @@ description of the numbers was found. Everything here was seen in the 03.43 firm
 A descriptor holds a pointer to the table of defaults at +8 (pointer and size for each record), the number of records at
 +0xc and the block number at +0x10.
 
+## In flash
+
+Records follow one another in 128 KB sectors, at 0-0x3e0000 and 0x23c0000-0x2420000 of the area; the space between holds
+file systems. A sector starts with `f0 f0 03 00 ff ff ff fc 00 00 00 00` when empty (`cc` in place of `fc` once in use)
+and ends with `f0 f0`. A record has a 16-byte header: state (`ff` valid, `cc` replaced), `30`, block and record as 16-bit
+numbers, `ff ff`, the length, and the length plus 16; the data follows, padded to an even length. The firmware keeps
+written records in memory for a while before it puts them in flash.
+
 ## Meanings
 
 | Block | Record | Meaning | Basis |
 |---|---|---|---|
-| 8 | 0, 1 | Date, clock settings and their copy, 12 bytes; when the two differ the time counts as lost | Clock code around `f01b408a` |
+| 8 | 0, 1 | Date and time and a copy, 12 bytes: second of the day, the day as seconds from 1980-01-01, and 4 once set (2 for the default). When the two differ the time counts as lost. The time of day itself comes from AVILMA's clock | Clock code around `f01b408a`; `pm.rs` writes them for a new phone |
 | 8 | 7 | Alarm time in seconds (0x1a5e0 for none) and the clock's calibration byte. When AVILMA disagrees, the phone asks for date and time | Same |
 | 8 | others | Used by the clock and alarm code | Same |
 | 308 | 5 | Security code, 10 bytes | A [forum post](https://www.forensicfocus.com/forums/general/nokia-bb5-physical-extraction/) names "308 - 5"; the size fits. Not confirmed |

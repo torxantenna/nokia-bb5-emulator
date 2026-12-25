@@ -121,6 +121,13 @@ function stop() {
 }
 
 // Put a phone together, with the cards it is to have, and continue from a saved one or switch it on.
+// The date and time for a new phone: the computer's, or one given to the page as ?clock=YYYY-MM-DDTHH:MM.
+function clock() {
+  const fixed = new URLSearchParams(location.search).get('clock');
+  const now = fixed ? new Date(`${fixed}Z`) : new Date();
+  return fixed ? now.getTime() / 1000 : Math.floor(now.getTime() / 1000) - now.getTimezoneOffset() * 60;
+}
+
 function start(saved, card = wasm.card_place() === 1, sim = wasm.sim_place() === 1) {
   stop();
   running = false;
@@ -142,6 +149,7 @@ function start(saved, card = wasm.card_place() === 1, sim = wasm.sim_place() ===
       sim = true;
     }
     if (sim) wasm.sim_fit();
+    wasm.set_clock(clock());
     wasm.switch_on();
   }
   listed = contacts = null;

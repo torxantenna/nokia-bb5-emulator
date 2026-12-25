@@ -594,3 +594,13 @@ pub unsafe extern "C" fn sim_import(at: *mut u8, length: usize) -> u32 {
 pub extern "C" fn sim_export() {
     with(|m| m.output = m.sim().map(|s| s.export()).unwrap_or_default().into_bytes())
 }
+
+/// Give the new phone from `start` a date and time: seconds from 1970-01-01, in local time.
+#[no_mangle]
+pub extern "C" fn set_clock(local: f64) {
+    with(|m| {
+        if let Some(machine) = &mut m.machine {
+            machine.set_clock(local as i64);
+        }
+    })
+}

@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-const worker = new Worker('worker.js');
+const worker = new Worker(`worker.js${location.search}`);
 const send = (type, more = {}, transfer = []) => worker.postMessage({ type, ...more }, transfer);
 const say = message => { $('status').textContent = message; };
 const screens = [$('main'), $('outer')].map(canvas => canvas.getContext('2d'));

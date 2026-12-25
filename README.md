@@ -83,8 +83,8 @@ cargo run --release -p bb5-cli -- card get firmware.card Images/photo.jpg
 Digits, `*`, `#`; arrows and Enter; Q and E for the soft keys; S to send; Esc to end, held to switch off or on;
 Page up and down for the volume; F for the fold. The keys on the screen work too.
 
-On the first start, press the right soft key (Exit) at the date and time to leave them as they are. Without its SIM
-card, the phone first asks "Start up phone without Smart Chip?"; press OK.
+A new phone starts with the computer's date and time. Without its SIM card, it first asks "Start up phone without Smart
+Chip?"; press OK. Like the real one, it locks its keys when left alone for a while: press Unlock, then `*`.
 
 ## Speed
 
@@ -98,7 +98,7 @@ it at full speed.
 screenshots, saved states. Run it without arguments for the options.
 
 ```bash
-cargo run --release -p bb5-cli -- run firmware.zip --key right-soft@45.2 --count 5280000000 --screens idle
+cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --count 3500000000 --screens idle
 ```
 
 ## Layout

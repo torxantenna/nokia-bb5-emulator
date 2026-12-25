@@ -20,12 +20,13 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
                    [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
-                   [--sim FILE] [--no-sim] [--sim-log]
+                   [--sim FILE] [--no-sim] [--sim-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
+A new phone has the computer's date and time; --clock gives another, as YYYY-MM-DD HH:MM in quotes, or none for the firmware's own.
 A phone started here has a new SIM, forgotten afterwards; --sim uses and updates one in a file, --no-sim leaves the slot empty.
 --save writes the whole phone at the end of the run and --load continues from it; --count still counts
 from the start of the phone, not of the run. --shots writes the main display at a given time.
@@ -217,6 +218,7 @@ fn run() -> Result<(), String> {
     let mut after = 0;
     let (mut calls, mut call_memory, mut until) = (vec![], false, None);
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
+    let mut clock: Option<String> = None;
     let (mut sound, mut load, mut save, mut card) = (None, None, None, None);
     let mut heard = Vec::new();
     let (mut card_log, mut sim_log, mut no_sim, mut sim) = (false, false, false, None);
@@ -291,6 +293,7 @@ fn run() -> Result<(), String> {
             "--card" => card = Some(value()?),
             "--sim" => sim = Some(value()?),
             "--no-sim" => no_sim = true,
+            "--clock" => clock = Some(value()?),
             "--sim-log" => sim_log = true,
             "--sound" => sound = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
@@ -306,6 +309,15 @@ fn run() -> Result<(), String> {
     let mut m = Machine::new(set.flash(64 << 20).map_err(|e| e.to_string())?.bytes);
     if let Some(path) = flash_in {
         m.soc.nor.bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    }
+    // A new phone has the computer's time, unless told otherwise.
+    let time = match clock.as_deref() {
+        None | Some("now") => Some(bb5_core::frontend::local_time()),
+        Some("none") => None,
+        Some(text) => Some(bb5_core::frontend::parse_time(text).ok_or("--clock \"YYYY-MM-DD HH:MM\", now or none")?),
+    };
+    if let Some(time) = time.filter(|_| load.is_none()) {
+        m.set_clock(time);
     }
     inputs.push((power, Input::Power(false)));
     let mut saved_cards = None;

@@ -6,3 +6,9 @@ publish.workspace = true
 
 [dev-dependencies]
 bb5-fw.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
