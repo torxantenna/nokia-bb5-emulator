@@ -85,7 +85,7 @@ keeps a record that is still there after a restart.
 | Missing or open | Effect |
 |---|---|
 | The root certificates "Cingular Preferred Root CA" and "Cingular Trusted Root CA" | The signed programs in the firmware do not open: BrainChallenge, FF Fugitive 3D, Midnight Pool 3D, Tetris, World Poker Tour, Billboard, MusicID, MySpace Mobile, My-Cast 5 Weather and XM Radio. The phone says "Certificate not on phone or Smart Chip". The roots are not in the firmware; they were probably in the permanent memory, so a backup of it could bring them. The programs' own certificates ran out between 2013 and 2017, so the phone's date may have to be set back as well |
-| Length of `Manager.playTone` | The pitch is right, but a tone lasts a quarter of the time asked for, and lengths from 2.56 s start again from zero. The firmware works out the length by itself, from nothing we supply that we know of; whether a real phone does the same is unknown. Java's clock and `Thread.sleep` are right |
+| Length of `Manager.playTone` | Right up to 2.55 s; longer tones start again from zero. The firmware counts them in 10 ms steps and seems to keep one byte; whether a real phone does the same is unknown |
 | Speed of a real phone | The test program, which redraws its whole screen each time, reaches 48 pictures a second. A real phone's processor runs at 224 MHz and we count 96 million instructions a second, so heavy games may be slower here, or not: nothing was compared |
 | Jazelle, the processor's own Java mode | Reported as absent; the firmware then interprets programs in software |
 | Network | Programs that need it have nothing to connect to |

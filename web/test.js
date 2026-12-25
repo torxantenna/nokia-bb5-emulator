@@ -19,7 +19,7 @@ const check = (ok, what) => {
   console.log(`${ok ? 'ok    ' : 'FAILED'} ${what}`);
   if (!ok) process.exitCode = 1;
 };
-const SECONDS = 24;
+const SECONDS = 41;
 const CYCLES = SECONDS * 96e6;
 
 const server = http.createServer((request, response) => {

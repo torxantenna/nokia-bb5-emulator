@@ -41,8 +41,8 @@ fn starts_with_a_sim_card() {
     let time = bb5_core::frontend::parse_time("2026-12-25 14:30").unwrap();
     assert!(m.set_clock(time));
     switch_on(&mut m);
-    // Neither a question nor the date and time: the idle screen, with its picture, comes by 36 s.
-    run_to(&mut m, 36.0);
+    // Neither a question nor the date and time: the idle screen, with its picture, comes by 45 s.
+    run_to(&mut m, 45.0);
     assert!(colors(&m) > 1000, "{} colors", colors(&m));
     // The phone kept the time: it has not written the default one in its place.
     let flash = &m.soc.nor.bytes[0x01be_0000..0x01fc_0000];
@@ -63,7 +63,7 @@ fn boots_to_the_idle_screen_without_a_sim_card() {
     let flash = package.select(None).unwrap().flash(64 << 20).unwrap().bytes;
     let mut m = Machine::new(flash.clone());
     assert_eq!(switch_on(&mut m), Stop::Budget);
-    run_to(&mut m, 18.5);
+    run_to(&mut m, 24.0);
 
     let trace: Vec<_> = m.soc.trace.messages.iter().map(|(_, text)| text.as_str()).collect();
     for wanted in ["CBUS initialised", "DDR 32 MB configured", "NOR Flash 0 detected (Mfr: 00EC, Dev: 220C", "Sub-TOC 1 OK", "HW configuration in SDRAM"] {
@@ -78,17 +78,17 @@ fn boots_to_the_idle_screen_without_a_sim_card() {
     restored.load(&m.save()).unwrap();
     for m in [&mut m, &mut restored] {
         tap(m, "select");
-        run_to(m, 20.0);
+        run_to(m, 26.0);
     }
     assert!(m.save() == restored.save(), "the restored phone went another way");
     drop(restored);
 
     // Leave the date and time as they are; the idle screen has a photo-like wallpaper.
-    run_to(&mut m, 45.2);
+    run_to(&mut m, 60.0);
     let wizard = m.soc.lcd.panels[0].pixels.clone();
     assert_ne!(question, wizard);
     tap(&mut m, "right-soft");
-    run_to(&mut m, 55.0);
+    run_to(&mut m, 68.0);
     assert_ne!(wizard, m.soc.lcd.panels[0].pixels);
     assert!(colors(&m) > 1000, "{} colors", colors(&m));
 }
