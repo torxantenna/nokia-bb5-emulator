@@ -109,7 +109,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --key right-soft@45.2 --count
 | `crates/bb5-card` | Files on the memory card |
 | `crates/bb5-core` | CPU, devices, SIM card, DSP stand-in, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
-| `docs` | [Missing pieces](docs/MISSING.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
+| `docs` | [Missing pieces](docs/MISSING.md), [feature ideas](docs/ROADMAP.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
 
 ## Tests
 
