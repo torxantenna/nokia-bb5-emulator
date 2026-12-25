@@ -30,10 +30,19 @@ canvas { image-rendering: pixelated; }
 dl { margin: 0; }
 dl div { display: grid; grid-template-columns: 8em 1fr; padding: 4px 0; border-top: 1px solid var(--line); }
 dd { margin: 0; color: var(--dim); }
-#files { max-height: 230px; overflow: auto; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--line); }
+#status { white-space: pre-line; }
+#files, #contacts { max-height: 230px; overflow: auto; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--line); }
 #files button { display: flex; gap: 12px; justify-content: space-between; width: 100%; padding-inline: 4px; border: 0; border-radius: 0; text-align: left; font-size: 14px; }
 #files button:focus-visible { outline-offset: -3px; }
 #files span { overflow-wrap: anywhere; }
+#contacts li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; padding-left: 4px; font-size: 14px; }
+#contacts span { overflow-wrap: anywhere; }
+#contacts li span + span { color: var(--dim); font-variant-numeric: tabular-nums; max-width: 9em; }
+#contacts button { border: 0; border-radius: 0; padding-inline: 4px; font-size: 14px; text-decoration: underline; }
+#contacts button:focus-visible { outline-offset: -3px; }
+#contact { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#contact input { flex: 1 1 120px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: inherit; }
+#contact input:focus-visible { outline: 3px solid #6d7bd0; outline-offset: 2px; }
 details { margin-top: 28px; }
 summary { cursor: pointer; }
 pre { height: 220px; overflow: auto; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }

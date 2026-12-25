@@ -26,6 +26,23 @@
       <button id="mute"></button>
       <button id="erase">Erase phone</button>
     </div>
+    <div id="sim" hidden>
+      <h2>SIM card</h2>
+      <p id="sim-state"></p>
+      <ul id="contacts" hidden></ul>
+      <form id="contact">
+        <input id="contact-name" placeholder="Name" aria-label="Name" autocomplete="off">
+        <input id="contact-number" type="tel" placeholder="Number" aria-label="Number" autocomplete="off" required>
+        <button>Add contact</button>
+      </form>
+      <div class="buttons">
+        <label class="open" id="import-contacts-label">Import contacts<input id="import-contacts" type="file" accept=".vcf,.vcard,text/vcard"></label>
+        <button id="export-contacts">Export contacts</button>
+        <button id="move-sim" hidden></button>
+        <button id="new-sim">New SIM card</button>
+      </div>
+      <p class="small">A made-up card for a test network, so there is no signal. Its PIN is 0000, and the phone does not ask for it until you switch that on in its security settings. Each change here starts the phone again.</p>
+    </div>
     <div id="card" hidden>
       <h2>Memory card</h2>
       <p id="card-state"></p>
@@ -39,7 +56,7 @@
       </div>
       <p class="small">The phone looks for a card only when it starts, so each change starts it again. Select a file to save it on this computer.</p>
     </div>
-    <p class="small">The firmware, your phone and its card stay in this browser. Nothing is uploaded. The phone is also saved when you leave the page.</p>
+    <p class="small">The firmware, your phone and its cards stay in this browser. Nothing is uploaded. The phone is also saved when you leave the page.</p>
     <h2>Outer display</h2>
     <canvas id="outer" width="128" height="160" aria-label="Outer display"></canvas>
     <h2>Keyboard</h2>

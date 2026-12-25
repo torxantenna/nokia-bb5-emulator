@@ -17,6 +17,7 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x20032d14 | Reset request: 2 or 4 | Reset function `f0118c2c` |
 | 0x20032d18 | DSP reset release, bit 0 | DSP start |
 | 0x20032d20, d40, d80 | Clock generators; bit 0 means locked | NOLO waits for it |
+| 0x20036000 | SIM card interface, below | Driver `f039de00`-`f039e480`, interrupt handlers from flash 0x1117698 on |
 | 0x20036700 | USB OTG, as in OMAP1 | Driver |
 | 0x20040100, 0x20040180 | OS timer (32,768 Hz) and microsecond timer (9.6 MHz) | Kernel tick of 40.96 counts per 1.25 ms |
 | 0x20040204-27f | Semaphores shared with the DSP; reading takes one | Lock code |
@@ -57,6 +58,22 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x1500000 | PPM, language pack |
 | 0x1be0000 | PM and user files, 0x2420000 bytes; the content image lies inside, at 0x1fc0000-0x2ae0000 |
 
+## SIM card interface, 0x20036000
+
+| Offset | Use |
+|---|---|
+| 0x04 | Control: 0x14, 0x18 or 0x40 by protocol; bit 0 stops, bit 7 stops the card's clock. Only stored here |
+| 0x08 | Acknowledge interrupts: 4 sent, 8 received |
+| 0x0c | Speed, bits 0-2: 372, 64, 32, 16 or 8 clocks a bit |
+| 0x10 | Bits 3-5 empty the FIFOs |
+| 0x14 | Received bytes, less one, that raise the interrupt |
+| 0x1c | Bit 2: everything is sent |
+| 0x20, 0x24, 0x2c | Received byte; read and write positions |
+| 0x28 | Byte to send |
+| 0x30, 0x34 | Raise and lower lines to the card. Only stored here |
+
+Interrupt sources: 0x92 received, 0x93 sent, 0x8f to 0x91 errors.
+
 ## AVILMA registers in use
 
 | Register | Use |
@@ -67,3 +84,5 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 5 | Alarm: hour (bits 8-12), minute (0-5; 0x3d is off). With bit 15 set, writing sets the clock instead |
 | 6 | Clock calibration. 3 to 6 stay powered while the phone is off |
 | 0x17 | Watchdog; zero switches the phone off |
+| 0x1c | SIM: bit 0 starts the timer, bit 1 makes it a pause to keep, bit 2 a limit to silence, bit 3 is the card's supply |
+| 0x1d | SIM timer, at 32,768 Hz; interrupt 10 when it runs out |

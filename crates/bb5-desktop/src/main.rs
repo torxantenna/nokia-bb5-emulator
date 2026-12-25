@@ -16,7 +16,8 @@ mod sound {
 }
 
 use bb5_core::controls::{Key, CONTROLS};
-use bb5_core::frontend::{describe, restart_with, resume, switch_on, Pace};
+use bb5_core::frontend::{describe, restart_with, resume, switch_on, Pace, Slots};
+use bb5_core::sim::Sim;
 use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
@@ -32,7 +33,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as Pressed, NamedKey};
 use winit::window::{Window, WindowId};
 
-const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE]
+const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
@@ -40,8 +41,13 @@ when the window closes, and continues from there. --new ignores a saved phone an
 Drop other files on the window to put them on the phone's memory card; the phone then starts again.
 The card is FIRMWARE.card, next to the firmware, or the card image given with --card.
 
+A new phone has a made-up SIM card, kept as FIRMWARE.sim or in the file given with --sim. Drop a
+contacts file (.vcf) on the window to put its contacts there. Without the window open, bb5 sim lists
+and changes them. The SIM's PIN is 0000, and not asked for.
+
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
-      Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on";
+      Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
+      Ctrl+I SIM card out or in";
 
 /// The firmware's key for a key on the keyboard.
 fn control(key: &Pressed) -> Option<&'static str> {
@@ -67,50 +73,76 @@ fn control(key: &Pressed) -> Option<&'static str> {
     })
 }
 
+/// What the command line says about the phone's cards.
+#[derive(Default)]
+struct Wishes {
+    card: Option<PathBuf>,
+    sim: Option<PathBuf>,
+    no_sim: bool,
+}
+
 struct Phone {
     firmware: PathBuf,
     /// Where the memory card is kept; there may be none yet.
     card: PathBuf,
+    sim: PathBuf,
+    /// The SIM card while it is not in the phone.
+    spare: Option<Sim>,
     machine: Machine,
     pace: Pace,
     crashed: bool,
 }
 
 impl Phone {
-    fn open(firmware: &Path, new: bool, card: Option<PathBuf>) -> Result<(Phone, String), String> {
+    fn open(firmware: &Path, new: bool, wishes: Wishes) -> Result<(Phone, String), String> {
         let zip = std::fs::read(firmware).map_err(|e| format!("{}: {e}", firmware.display()))?;
         let package = Package::from_zip(&zip).map_err(|e| e.to_string())?;
         let set = package.select(None).ok_or("this file holds no complete firmware")?;
         let flash = set.flash(64 << 20).map_err(|e| e.to_string())?;
         // A card that cannot be read is an error, so that nothing ever writes over it.
         let own = firmware.with_extension("card");
-        let mut inserted = if card.is_some() || own.exists() { Some(bb5_card::open(card.as_ref().unwrap_or(&own))?) } else { None };
-        let card = card.unwrap_or(own);
+        let card = if wishes.card.is_some() || own.exists() { Some(bb5_card::open(wishes.card.as_ref().unwrap_or(&own))?) } else { None };
+        let own_sim = firmware.with_extension("sim");
+        let sim = if wishes.sim.is_some() || own_sim.exists() { Some(open_sim(wishes.sim.as_ref().unwrap_or(&own_sim))?) } else { None };
+        let mut slots = Slots { card, sim };
+        let mut spare = if wishes.no_sim { slots.sim.take() } else { None };
         let mut note = String::new();
         let mut machine = Machine::new(flash.bytes.clone());
         let saved = std::fs::read(firmware.with_extension("phone")).ok().filter(|_| !new);
         let mut continued = false;
         if let Some(saved) = saved {
-            match resume(&mut machine, &saved, inserted.take()) {
+            match resume(&mut machine, &saved, &mut slots) {
                 Ok(how) => {
                     continued = true;
                     note = how.note().into();
+                    // Left out by a phone saved without a SIM.
+                    if let Some(sim) = slots.sim.take() {
+                        if wishes.sim.is_some() {
+                            let slots = Slots { sim: Some(sim), ..Slots::take(&mut machine) };
+                            restart_with(&mut machine, slots);
+                        } else {
+                            spare = Some(sim);
+                        }
+                    }
                 }
                 Err(e) => {
                     // Keep what could not be read; closing the window would replace it.
                     let aside = firmware.with_extension("unreadable.phone");
                     std::fs::rename(firmware.with_extension("phone"), &aside).map_err(|e| e.to_string())?;
                     note = format!("Saved phone not used ({e}); it is now {}", aside.display());
-                    inserted = machine.soc.mmc.card.take();
                     machine = Machine::new(flash.bytes);
                 }
             }
         }
         if !continued {
-            machine.soc.mmc.card = inserted;
+            if slots.sim.is_none() && !wishes.no_sim {
+                slots.sim = Some(Sim::new());
+            }
+            slots.fit(&mut machine);
             switch_on(&mut machine);
         }
-        Ok((Phone { firmware: firmware.into(), card, machine, pace: Pace::default(), crashed: false }, note))
+        let (card, sim) = (wishes.card.unwrap_or(own), wishes.sim.unwrap_or(own_sim));
+        Ok((Phone { firmware: firmware.into(), card, sim, spare, machine, pace: Pace::default(), crashed: false }, note))
     }
 
     fn restart(&mut self) {
@@ -119,25 +151,62 @@ impl Phone {
         self.crashed = false;
     }
 
-    /// Put files on the card, and start the phone again with it. Returns what to tell the user.
+    /// Take the SIM card out, or put it in. Returns what to tell the user.
+    fn move_sim(&mut self) -> String {
+        let mut slots = Slots::take(&mut self.machine);
+        let out = slots.sim.is_some();
+        if out {
+            self.spare = slots.sim.take();
+        } else {
+            slots.sim = Some(self.spare.take().unwrap_or_default());
+        }
+        restart_with(&mut self.machine, slots);
+        self.crashed = false;
+        format!("The SIM card is {}. The phone starts again.", if out { "out" } else { "in" })
+    }
+
+    /// Put contacts files on the SIM card and other files on the memory card, and start the phone
+    /// again. Returns what to tell the user.
     fn add(&mut self, files: &[PathBuf]) -> Result<String, String> {
-        let mut card = match self.machine.soc.mmc.card.take() {
-            Some(card) => card,
-            None => bb5_card::blank(bb5_card::DEFAULT_BYTES)?,
-        };
+        let (contacts, files): (Vec<_>, Vec<_>) =
+            files.iter().cloned().partition(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("vcf") || e.eq_ignore_ascii_case("vcard")));
+        let mut slots = Slots::take(&mut self.machine);
+        let mut said = Vec::new();
+        for file in &contacts {
+            let sim = slots.sim.get_or_insert_with(|| self.spare.take().unwrap_or_default());
+            said.push(match std::fs::read(file) {
+                Ok(bytes) => sim.import(&bytes).to_string(),
+                Err(e) => format!("{}: {e}", file.display()),
+            });
+        }
+        let mut result = Ok(());
+        if !files.is_empty() {
+            match self.add_files(&mut slots.card, &files) {
+                Ok(text) => said.push(text),
+                Err(e) => result = Err(e),
+            }
+        }
+        restart_with(&mut self.machine, slots);
+        self.crashed = false;
+        result?;
+        Ok(format!("{} The phone starts again.", said.join(" ")))
+    }
+
+    fn add_files(&mut self, slot: &mut Option<Card>, files: &[PathBuf]) -> Result<String, String> {
+        if slot.is_none() {
+            *slot = Some(bb5_card::blank(bb5_card::DEFAULT_BYTES)?);
+        }
+        let card = slot.as_mut().unwrap();
         let mut problem = String::new();
         let mut count = 0;
         for file in files {
-            match copy(&mut card, file) {
+            match copy(card, file) {
                 Ok(()) => count += 1,
                 Err(e) => problem = format!(" Not added: {}: {e}.", file.display()),
             }
         }
-        let stored = bb5_card::store(&self.card, &mut card);
-        restart_with(&mut self.machine, Some(card));
-        self.crashed = false;
-        stored?;
-        Ok(format!("{count} {} added to the memory card.{problem} The phone starts again.", if count == 1 { "file" } else { "files" }))
+        bb5_card::store(&self.card, card)?;
+        Ok(format!("{count} {} added to the memory card.{problem}", if count == 1 { "file" } else { "files" }))
     }
 
     fn save(&mut self) -> Result<(), String> {
@@ -148,10 +217,23 @@ impl Phone {
         if let Some(card) = &mut self.machine.soc.mmc.card {
             bb5_card::store(&self.card, card)?;
         }
-        // Written aside first, so that a full disk cannot spoil the old one.
-        let (to, part) = (self.firmware.with_extension("phone"), self.firmware.with_extension("phone.part"));
-        std::fs::write(&part, self.machine.save()).and_then(|()| std::fs::rename(&part, &to)).map_err(|e| format!("{}: {e}", to.display()))
+        if let Some(sim) = self.machine.soc.simif.sim.as_ref().or(self.spare.as_ref()) {
+            replace(&self.sim, &sim.to_bytes())?;
+        }
+        replace(&self.firmware.with_extension("phone"), &self.machine.save())
     }
+}
+
+/// Written aside first, so that a full disk cannot spoil the old one.
+fn replace(to: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, to)).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+fn open_sim(path: &Path) -> Result<Sim, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Sim::from_bytes(&bytes).map_err(|_| format!("{} is not a SIM made by this emulator, or is damaged", path.display()))
 }
 
 fn copy(card: &mut Card, file: &Path) -> Result<(), String> {
@@ -169,7 +251,7 @@ type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 struct App {
     open: Option<PathBuf>,
     new: bool,
-    card: Option<PathBuf>,
+    wishes: Wishes,
     /// Files dropped on the window, which arrive one at a time.
     dropped: Vec<PathBuf>,
     phone: Option<Phone>,
@@ -188,7 +270,7 @@ struct App {
 impl App {
     fn open(&mut self, firmware: &Path, new: bool) {
         self.close();
-        match Phone::open(firmware, new, self.card.take()) {
+        match Phone::open(firmware, new, std::mem::take(&mut self.wishes)) {
             Ok((phone, note)) => {
                 self.phone = Some(phone);
                 self.message = note;
@@ -203,7 +285,7 @@ impl App {
         }
     }
 
-    /// A zip is firmware; anything else goes on the card, once there is a phone.
+    /// A zip is firmware; anything else goes on the cards, once there is a phone.
     fn take_dropped(&mut self) {
         let files = std::mem::take(&mut self.dropped);
         let zip = files.iter().find(|f| self.phone.is_none() || f.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")));
@@ -297,6 +379,13 @@ impl ApplicationHandler for App {
                     if !event.repeat {
                         self.sound = if self.sound.is_some() { None } else { open_sound() };
                     }
+                } else if self.ctrl && down && event.logical_key == Pressed::Character("i".into()) {
+                    if !event.repeat {
+                        self.release_all();
+                        if let Some(phone) = &mut self.phone {
+                            self.message = phone.move_sim();
+                        }
+                    }
                 } else if self.ctrl && down {
                     if matches!(&event.logical_key, Pressed::Character(c) if c.as_str() == "r") && !event.repeat {
                         self.release_all();
@@ -372,14 +461,16 @@ fn open_sound() -> Option<sound::Sound> {
 }
 
 fn main() {
-    let (mut open, mut new, mut card) = (None, false, None);
+    let (mut open, mut new, mut wishes) = (None, false, Wishes::default());
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--new") => new = true,
-            Some("--card") => {
-                card = args.next().map(PathBuf::from);
-                if card.is_none() {
+            Some("--no-sim") => wishes.no_sim = true,
+            Some(what @ ("--card" | "--sim")) => {
+                let to = if what == "--sim" { &mut wishes.sim } else { &mut wishes.card };
+                *to = args.next().map(PathBuf::from);
+                if to.is_none() {
                     eprintln!("{USAGE}");
                     std::process::exit(1);
                 }
@@ -394,7 +485,7 @@ fn main() {
     let mut app = App {
         open,
         new,
-        card,
+        wishes,
         dropped: Vec::new(),
         phone: None,
         window: None,

@@ -57,19 +57,17 @@ struct Code {
 }
 
 /// The card's contents.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Sim {
     files: Vec<File>,
     codes: [Code; 2],
     /// The phone need not ask for the first PIN.
     pin_off: bool,
-    /// Something was written since `take_changed`.
-    changed: bool,
 }
 
 state::state!(File { folder, id, kind, access, record, data });
 state::state!(Code { pin, puk, tries, unblock_tries });
-state::state!(Sim { files, codes, pin_off } skip { changed });
+state::state!(Sim { files, codes, pin_off });
 
 const MAGIC: &[u8; 8] = b"BB5SIM01";
 
@@ -91,11 +89,17 @@ fn code(digits: &str) -> [u8; 8] {
     out
 }
 
+impl Default for Sim {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sim {
     /// A new card with no contacts or messages.
     pub fn new() -> Self {
         let fresh = || Code { pin: code(PIN), puk: code(PUK), tries: TRIES, unblock_tries: UNBLOCK_TRIES };
-        let mut sim = Sim { codes: [fresh(), fresh()], pin_off: true, ..Default::default() };
+        let mut sim = Sim { files: Vec::new(), codes: [fresh(), fresh()], pin_off: true };
         let mut plain = |folder, id, read, update, data: &[u8]| {
             sim.files.push(File { folder, id, kind: PLAIN, access: [read, update], record: 0, data: data.to_vec() });
         };
@@ -149,7 +153,6 @@ impl Sim {
         settings[32] = 0xf0;
         settings[37..].copy_from_slice(&[0, 0, 167]);
         sim.set_record(TELECOM, 0x6f42, 0, &settings);
-        sim.changed = false;
         let messages = sim.file_mut(TELECOM, 0x6f3c).unwrap();
         messages.data.iter_mut().step_by(176).for_each(|status| *status = 0);
         for (id, kind) in [(0x6f4a, 0), (0x6f4b, 0), (0x6f47, 0)] {
@@ -190,11 +193,6 @@ impl Sim {
         state::hash(state::HASH_START, &plain).max(1)
     }
 
-    /// Whether anything was written since the last call.
-    pub fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.changed)
-    }
-
     pub fn file(&self, folder: u16, id: u16) -> Option<&File> {
         self.files.iter().find(|f| f.folder == folder && f.id == id)
     }
@@ -212,7 +210,6 @@ impl Sim {
     pub fn set_record(&mut self, folder: u16, id: u16, number: usize, record: &[u8]) {
         if let Some(place) = self.file_mut(folder, id).and_then(|f| f.data.chunks_exact_mut(f.record.max(1)).nth(number)) {
             place.copy_from_slice(record);
-            self.changed = true;
         }
     }
 }
@@ -366,7 +363,6 @@ impl Session {
                     return Ok((file.data[place].to_vec(), DONE));
                 }
                 sim.file_mut(self.folder, id).unwrap().data[place].copy_from_slice(data);
-                sim.changed = true;
                 Ok((Vec::new(), DONE))
             }
             0xb2 | 0xdc => self.record(sim, ins == 0xdc, p1, p2, length, data),
@@ -465,7 +461,6 @@ impl Session {
         } else {
             place[(at - 1) * size..at * size].copy_from_slice(data);
         }
-        sim.changed = true;
         Ok((Vec::new(), DONE))
     }
 
@@ -508,7 +503,6 @@ impl Session {
         if matches!(ins, 0x20 | 0x24 | 0x26) && off || ins == 0x28 && !off || which == 1 && matches!(ins, 0x26 | 0x28) {
             return Err(CONTRADICTION);
         }
-        sim.changed = true;
         let code = &mut sim.codes[which];
         let (tries, right) = if unblock { (&mut code.unblock_tries, code.puk) } else { (&mut code.tries, code.pin) };
         if *tries == 0 {
@@ -592,10 +586,8 @@ mod tests {
         assert_eq!(r.send([0xa0, 0xb0, 0, 0, 10], &[]).1, WRONG_LENGTH);
         assert_eq!(r.select(TELECOM), 0x9f17);
         assert_eq!(r.select(ADN), 0x9f0f);
-        assert!(!r.0.take_changed());
         let entry = [7; NAME + NUMBER];
         assert_eq!(r.send([0xa0, 0xdc, 3, 4, 32], &entry).1, DONE);
-        assert!(r.0.take_changed());
         assert_eq!(r.send([0xa0, 0xb2, 3, 4, 32], &[]), (entry.to_vec(), DONE));
         assert_eq!(r.send([0xa0, 0xa2, 0, 0x10, 2], &[7, 7]).1, 0x9f01);
         assert_eq!(r.send([0xa0, 0xc0, 0, 0, 1], &[]), (vec![3], DONE));

@@ -21,7 +21,7 @@ our version, not that we know the hardware does the same.
 | RAP3G system-on-chip | Registers the firmware uses, see [memory-map.md](memory-map.md). Several blocks match TI's OMAP1 parts | Everything else. Chip ID 0x20030300 is a guess (0x2000). Whether the closed interrupt gate stops acknowledgement, and whether loading a timer withdraws its event, are inferred |
 | Speed | NOLO sets the MCU to 224 MHz | We run one instruction per cycle at 96 MHz. Memory waits, caches, DMA speed and flash erase time are not measured |
 | Jazelle (Java in hardware) | Reported as absent, so Java runs in software | Whether the real chip has it switched on |
-| AVILMA (N2200) | Clock with alarm and calibration, SIM interface registers, interrupts, power key, watchdog power-off | Watchdog counting, most registers. The empty SIM slot's status bit 13 and the self-clearing timer are inferred. An alarm does not switch the phone on |
+| AVILMA (N2200) | Clock with alarm and calibration, SIM supply and timer, interrupts, power key, watchdog power-off | Watchdog counting, most registers. Status bit 13 of the SIM slot is inferred. An alarm does not switch the phone on |
 | BETTY (N2300) | Version, voltages stored, conversions answered, current measurement | Charging. The current unit of 250 ms is assumed and the result is always zero |
 | Display drivers (panels ACX559AKM-7 and CL700AQD-A) | MIPI DCS commands; picture formats and orientation right for both | Makers' IDs, commands 0x26 and 0x2d, exact refresh rate (60 Hz assumed). The firmware reports "QVGA LCD DMA TIMEOUT!!!" once or twice per start |
 | Keys | All digits, navigation, soft keys, send, end, volume, fold | Matrix numbers 8 and 25 both open the browser; 15 and 20 do nothing visible at the idle screen (camera or push-to-talk?) |
@@ -44,12 +44,26 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 
 | Device | What the firmware sees |
 |---|---|
-| SIM card | Empty slot |
 | USB | No cable |
 | Bluetooth | No answer |
 | Camera (I2C address 0x10) | No answer |
 | Serial streams (ring DMA at 0x20042400) | Registers hold values, no data moves |
 | Vibration, lights | Ignored; the lights are not shown |
+
+## The SIM card
+
+The card and its interface are modelled, and the phone accepts the card. It is a GSM SIM of our own making
+(`crates/bb5-core/src/sim.rs`), not a copy of a real one.
+
+| Missing or made up | Effect |
+|---|---|
+| Identity: subscriber 001 01 0123456789, card 89001011234567890123, message centre +1 555 010 0000 | The test network 001 01 belongs to nobody |
+| The SIM lock's data, which is in the missing permanent memory | The firmware does not complain, so with blank memory it seems to count as unlocked. A phone with its real memory may refuse this card |
+| Network | Calls end after a few seconds, and messages wait in the outbox |
+| Keys and the A3/A8 algorithms | A challenge always gets the same answer, twelve zeros. Nothing asks yet |
+| USIM (3G) and SIM toolkit | The firmware tries the card as a USIM once, is told that it is not one, and goes on. No operator menu |
+| Interface: error interrupts 0x8f to 0x91, the other bits of the control registers | Never raised; ignored. The card's clock of 3.25 MHz is assumed |
+| Whether the phone notices a SIM changed while it runs | Not tried; the slot is under the battery. Both front ends start the phone again |
 
 ## The microSD card
 

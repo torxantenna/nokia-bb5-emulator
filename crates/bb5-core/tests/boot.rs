@@ -3,6 +3,7 @@
 
 use bb5_core::controls::Key;
 use bb5_core::frontend::switch_on;
+use bb5_core::sim::Sim;
 use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
@@ -26,7 +27,30 @@ fn colors(m: &Machine) -> usize {
 }
 
 #[test]
-fn boots_to_the_idle_screen() {
+fn starts_with_a_sim_card() {
+    let Ok(path) = std::env::var("BB5_FIRMWARE") else {
+        eprintln!("SKIPPED: BB5_FIRMWARE is not set");
+        return;
+    };
+    let package = Package::from_zip(&std::fs::read(path).unwrap()).unwrap();
+    let mut m = Machine::new(package.select(None).unwrap().flash(64 << 20).unwrap().bytes);
+    let mut sim = Sim::new();
+    sim.add_contact("Zoë", "5550100").unwrap();
+    m.soc.simif.sim = Some(sim);
+    switch_on(&mut m);
+    // Straight to the date and time, without a question. "Exit" leaves them as they are.
+    run_to(&mut m, 45.2);
+    let wizard = m.soc.lcd.panels[0].pixels.clone();
+    tap(&mut m, "right-soft");
+    run_to(&mut m, 55.0);
+    assert!(colors(&m) > 1000 && wizard != m.soc.lcd.panels[0].pixels, "{} colors", colors(&m));
+    assert!(m.soc.simif.commands > 300, "{} commands to the card", m.soc.simif.commands);
+    // It keeps what the phone knows of the network on the card, and the contacts are untouched.
+    assert_eq!(m.soc.simif.sim.as_ref().unwrap().contacts().len(), 1);
+}
+
+#[test]
+fn boots_to_the_idle_screen_without_a_sim_card() {
     let Ok(path) = std::env::var("BB5_FIRMWARE") else {
         eprintln!("SKIPPED: BB5_FIRMWARE is not set");
         return;

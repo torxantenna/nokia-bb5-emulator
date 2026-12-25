@@ -58,7 +58,7 @@ pub struct SimIf {
     coming: VecDeque<u8>,
     come_due: Option<u64>,
     pub sim: Option<Sim>,
-    /// Exchanges with the card, for reports.
+    /// Commands the card has answered, for reports.
     pub commands: u64,
     /// Report each exchange.
     pub verbose: bool,
@@ -174,6 +174,8 @@ impl SimIf {
                 self.log[0].push(byte);
             }
             if !answer.is_empty() {
+                // A single byte only asks for the rest of the command.
+                self.commands += (answer.len() > 1) as u64;
                 self.coming.extend(answer);
                 self.come_due = Some(due + THINK + self.byte_time());
             }
@@ -204,7 +206,6 @@ impl SimIf {
     /// Say what the phone sent and what the card answered, one command to a line.
     fn report(&mut self) {
         let [sent, answered] = std::mem::take(&mut self.log);
-        self.commands += 1;
         if self.verbose && (!sent.is_empty() || !answered.is_empty()) {
             let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
             eprintln!("  sim: {} -> {}", hex(&sent), hex(&answered));

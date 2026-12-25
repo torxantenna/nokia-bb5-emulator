@@ -1,4 +1,4 @@
-// Runs the emulator away from the page, and keeps the firmware, the phone and its memory card in
+// Runs the emulator away from the page, and keeps the firmware, the phone, its memory card and its SIM card in
 // IndexedDB. Nothing is sent anywhere.
 
 let wasm, zip, running = false, timer = 0;
@@ -53,9 +53,10 @@ function sound() {
   speaker.postMessage(samples.buffer, [samples.buffer]);
 }
 
-// The card's files, for the page, when they are not as they were.
-let listed = null;
+// The card's files and the SIM's contacts, for the page, when they are not as they were.
+let listed = null, contacts = null;
 function list() {
+  list_contacts();
   const place = wasm.card_place();
   const ok = place && wasm.card_list();
   const lines = place ? text() : '';
@@ -63,6 +64,15 @@ function list() {
   if (now === listed) return;
   listed = now;
   postMessage({ type: 'card', place, bytes: wasm.card_bytes(), files: ok ? lines : '', problem: ok ? '' : lines });
+}
+
+function list_contacts() {
+  const place = wasm.sim_place();
+  wasm.sim_contacts();
+  const lines = text(), now = `${place} ${lines}`;
+  if (now === contacts) return;
+  contacts = now;
+  postMessage({ type: 'sim', place, lines });
 }
 
 let last = { time: 0, cycles: 0, instructions: 0 };
@@ -110,14 +120,14 @@ function stop() {
   turn++;
 }
 
-// Put a phone together, with the card if it is to have it, and continue from a saved one or switch it on.
-function start(saved, card = wasm.card_place() === 1) {
+// Put a phone together, with the cards it is to have, and continue from a saved one or switch it on.
+function start(saved, card = wasm.card_place() === 1, sim = wasm.sim_place() === 1) {
   stop();
   running = false;
   if (!wasm.start(pass(zip), zip.length)) throw Error(text());
   const version = text();
   let note = '';
-  const loaded = saved ? wasm.load(pass(saved), saved.length, card) : 0;
+  const loaded = saved ? wasm.load(pass(saved), saved.length, card, sim) : 0;
   if (loaded === 2) note = `${text()}.`;
   if (saved && !loaded) {
     note = `The saved phone was not used: ${text()}.`;
@@ -126,9 +136,15 @@ function start(saved, card = wasm.card_place() === 1) {
   }
   if (!saved) {
     if (card) wasm.card_fit();
+    // A new phone comes with a SIM card, unless there is one that was taken out.
+    if (!wasm.sim_place()) {
+      wasm.sim_new();
+      sim = true;
+    }
+    if (sim) wasm.sim_fit();
     wasm.switch_on();
   }
-  listed = null;
+  listed = contacts = null;
   seen.fill(-1);
   last.time = 0;
   running = true;
@@ -138,7 +154,7 @@ function start(saved, card = wasm.card_place() === 1) {
   step();
 }
 
-// Store the phone together with its card, as a phone goes on only with its card as it was. One at a
+// Store the phone together with its cards, as a phone goes on only with them as they were. One at a
 // time, as the card says only once what has changed.
 let before = Promise.resolve();
 let replaced = false;
@@ -154,6 +170,9 @@ function store() {
     try {
       wasm.save();
       to.put(output().slice(), 'phone');
+      const sim = wasm.sim_place();
+      wasm.sim_bytes();
+      if (sim) to.put({ bytes: output().slice(), inside: sim === 1 }, 'sim');
       const place = wasm.card_place();
       if (place) to.put({ bytes: wasm.card_bytes(), inside: place === 1 }, 'card');
       if (all) to.delete(PIECES);
@@ -192,11 +211,26 @@ async function stored_card() {
   return card.inside;
 }
 
-// After a change to the card: the phone starts again with it, or without.
-async function changed(message, inside) {
+// Get the stored SIM card. Returns whether it was in the phone.
+async function stored_sim() {
+  const sim = await get('sim');
+  if (!sim) return false;
+  if (!wasm.sim_open(pass(sim.bytes), sim.bytes.length)) throw Error(text());
+  return sim.inside;
+}
+
+// After a change to a card: the phone starts again with it, or without.
+async function changed(message, inside, move = wasm.card_move) {
   stop();
-  wasm.card_move(inside);
+  move(inside);
   actions.resume();
+  list();
+  await store();
+  postMessage({ type: 'note', message });
+}
+
+async function contacts_changed(message) {
+  if (wasm.sim_place() === 1) return changed(`${message} The phone starts again.`, 1, wasm.sim_move);
   list();
   await store();
   postMessage({ type: 'note', message });
@@ -262,6 +296,32 @@ const actions = {
     replaced = true;
     await changed(`The phone starts again with the memory card ${file.name}.`, 1);
   },
+  'new-sim'() {
+    wasm.sim_new();
+    return changed('The phone starts again with a new SIM card.', 1, wasm.sim_move);
+  },
+  'move-sim': ({ inside }) => changed(inside ? 'The phone starts again with its SIM card.' : 'The phone starts again without its SIM card.', inside, wasm.sim_move),
+  async 'add-contact'({ name, number }) {
+    const [a, b] = [name, number].map(text => new TextEncoder().encode(text));
+    if (!wasm.sim_add(pass(a), a.length, pass(b), b.length)) throw Error(`${name || 'The contact'} was not added: ${text()}.`);
+    const stored = text();
+    await contacts_changed(stored === name.trim() ? `${stored || number} added.` : `Added; the name is stored as ${stored}.`);
+    postMessage({ type: 'contact-added' });
+  },
+  async 'remove-contact'({ place, name }) {
+    wasm.sim_remove(place);
+    await contacts_changed(`${name} removed.`);
+  },
+  async 'import-contacts'({ file }) {
+    const added = wasm.sim_import(pass(new Uint8Array(file)), file.byteLength);
+    const report = text();
+    if (added) await contacts_changed(report);
+    else postMessage({ type: 'note', message: report });
+  },
+  'export-contacts'() {
+    wasm.sim_export();
+    postMessage({ type: 'file', name: 'SIM contacts.vcf', file: new Blob([output().slice()], { type: 'text/vcard' }) });
+  },
   'export-card'() {
     const zeros = new Uint8Array(PIECE), pieces = [], bytes = wasm.card_bytes();
     for (let at = 0; at < bytes; at += PIECE) {
@@ -313,8 +373,8 @@ const ready = (async () => {
   wasm.controls();
   postMessage({ type: 'controls', lines: text() });
   zip = await get('firmware');
-  const inside = await stored_card();
-  if (zip) start(await get('phone'), inside);
+  const card = await stored_card(), sim = await stored_sim();
+  if (zip) start(await get('phone'), card, sim);
   else postMessage({ type: 'empty' });
 })();
 ready.catch(error => postMessage({ type: 'error', message: String(error.message || error) }));

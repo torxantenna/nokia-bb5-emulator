@@ -20,7 +20,7 @@ function press(name, down) {
 }
 
 const size = bytes => bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(bytes < 10 << 20 ? 1 : 0)} MB` : `${Math.ceil(bytes / 1024)} KB`;
-let hasCard = false;
+let hasCard = false, hasSim = false;
 
 const handle = {
   controls({ lines }) {
@@ -45,7 +45,7 @@ const handle = {
   },
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
-    $('tools').hidden = $('card').hidden = false;
+    $('tools').hidden = $('card').hidden = $('sim').hidden = false;
     say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; the first question comes in about 20 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
@@ -88,6 +88,31 @@ const handle = {
       return row;
     }));
   },
+  sim({ place, lines }) {
+    const contacts = lines ? lines.trimEnd().split('\n').map(line => line.split('\t')) : [];
+    contacts.sort((a, b) => a[1].localeCompare(b[1]));
+    $('sim-state').textContent = [
+      'No SIM card.',
+      `In the phone, ${contacts.length} of 250 contacts.`,
+      `Taken out, ${contacts.length} of 250 contacts.`,
+    ][place];
+    hasSim = !!place;
+    $('contact').hidden = $('import-contacts-label').hidden = $('move-sim').hidden = !place;
+    $('contacts').hidden = $('export-contacts').hidden = !contacts.length;
+    $('move-sim').textContent = place === 1 ? 'Take SIM out' : 'Put SIM in';
+    $('move-sim').onclick = () => send('move-sim', { inside: place === 1 ? 0 : 1 });
+    $('contacts').replaceChildren(...contacts.map(([at, name, number]) => {
+      const row = document.createElement('li'), button = document.createElement('button'), label = document.createElement('span'), digits = document.createElement('span');
+      label.textContent = name;
+      digits.textContent = number;
+      button.textContent = 'Remove';
+      button.title = `Remove ${name || number}`;
+      button.onclick = () => confirm(`Remove ${name || number} from the SIM card?`) && send('remove-contact', { place: +at, name: name || number });
+      row.append(label, digits, button);
+      return row;
+    }));
+  },
+  'contact-added': () => $('contact').reset(),
   file({ name, file }) {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(file);
@@ -123,6 +148,19 @@ $('add-files').onchange = async ({ target }) => {
     say(`The files could not be read: ${error.message}`);
   }
 };
+$('contact').onsubmit = event => {
+  event.preventDefault();
+  send('add-contact', { name: $('contact-name').value, number: $('contact-number').value });
+};
+$('import-contacts').onchange = async ({ target }) => {
+  const [file] = target.files;
+  target.value = '';
+  if (!file) return;
+  const bytes = await file.arrayBuffer();
+  send('import-contacts', { file: bytes }, [bytes]);
+};
+$('export-contacts').onclick = () => send('export-contacts');
+$('new-sim').onclick = () => (!hasSim || confirm('Replace the SIM card, with its contacts and messages?')) && send('new-sim');
 const replace = () => !hasCard || confirm('Replace the memory card and everything on it?');
 $('new-card').onclick = () => replace() && send('new-card');
 $('open-card').onchange = ({ target }) => {

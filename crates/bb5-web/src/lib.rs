@@ -4,7 +4,8 @@
 //! that return bytes leave them in one output buffer, valid until the next call.
 
 use bb5_core::controls::CONTROLS;
-use bb5_core::frontend::{self, describe, Pace, Resumed};
+use bb5_core::frontend::{self, describe, Pace, Resumed, Slots};
+use bb5_core::sim::Sim;
 use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
@@ -16,8 +17,8 @@ struct Module {
     machine: Option<Machine>,
     pace: Pace,
     output: Vec<u8>,
-    /// The memory card while it is not in the phone.
-    outside: Option<Card>,
+    /// The memory card and the SIM card while they are not in the phone.
+    outside: Slots,
     /// A card on its way in, piece by piece.
     arriving: Option<Card>,
     /// Pieces handed out for storage by the last `card_changes`.
@@ -26,7 +27,19 @@ struct Module {
 
 impl Module {
     fn card(&mut self) -> Option<&mut Card> {
-        self.machine.as_mut().and_then(|m| m.soc.mmc.card.as_mut()).or(self.outside.as_mut())
+        self.machine.as_mut().and_then(|m| m.soc.mmc.card.as_mut()).or(self.outside.card.as_mut())
+    }
+
+    fn sim(&mut self) -> Option<&mut Sim> {
+        self.machine.as_mut().and_then(|m| m.soc.simif.sim.as_mut()).or(self.outside.sim.as_mut())
+    }
+
+    /// Start the phone again after a change to what is in its slots.
+    fn change(&mut self, change: impl FnOnce(&mut Slots, &mut Slots)) {
+        let Some(machine) = &mut self.machine else { return };
+        let mut slots = Slots::take(machine);
+        change(&mut slots, &mut self.outside);
+        frontend::restart_with(machine, slots);
     }
 
     /// 1, or 0 with a message in the output.
@@ -75,8 +88,8 @@ pub extern "C" fn controls() {
     with(|m| m.output = lines.collect::<String>().into_bytes());
 }
 
-/// Put a phone together from a firmware zip; `load` or `switch_on` comes next. The card of the phone
-/// before it is now outside. Returns 1, or 0 with a message in the output.
+/// Put a phone together from a firmware zip; `load` or `switch_on` comes next. The cards of the phone
+/// before it are now outside. Returns 1, or 0 with a message in the output.
 ///
 /// # Safety
 /// See `take`.
@@ -94,8 +107,10 @@ pub unsafe extern "C" fn start(zip: *mut u8, length: usize) -> u32 {
         m.pace = Pace::default();
         match result {
             Ok((machine, version)) => {
-                if let Some(card) = m.machine.take().and_then(|old| old.soc.mmc.card) {
-                    m.outside = Some(card);
+                if let Some(old) = &mut m.machine {
+                    let old = Slots::take(old);
+                    m.outside.card = old.card.or(m.outside.card.take());
+                    m.outside.sim = old.sim.or(m.outside.sim.take());
                 }
                 m.machine = Some(machine);
                 m.output = version.into_bytes();
@@ -252,19 +267,27 @@ pub extern "C" fn save() {
     })
 }
 
-/// Load what `save` made into a phone fresh from `start`, with the card in its slot if `card` is not 0.
+/// Load what `save` made into a phone fresh from `start`, with the memory card in its slot if `card` is not 0,
+/// and the SIM card if `sim` is not.
 /// Returns 1 if it goes on, 2 with a message if it had to be switched on again, or 0 with a message if
 /// it could not be used.
 ///
 /// # Safety
 /// See `take`.
 #[no_mangle]
-pub unsafe extern "C" fn load(at: *mut u8, length: usize, card: u32) -> u32 {
+pub unsafe extern "C" fn load(at: *mut u8, length: usize, card: u32, sim: u32) -> u32 {
     let saved = take(at, length);
     with(|m| {
         let Some(machine) = &mut m.machine else { return 0 };
-        let card = if card != 0 { m.outside.take() } else { None };
-        match frontend::resume(machine, &saved, card) {
+        let mut slots = Slots {
+            card: if card != 0 { m.outside.card.take() } else { None },
+            sim: if sim != 0 { m.outside.sim.take() } else { None },
+        };
+        let resumed = frontend::resume(machine, &saved, &mut slots);
+        // What the phone did not take stays outside.
+        m.outside.card = m.outside.card.take().or(slots.card);
+        m.outside.sim = m.outside.sim.take().or(slots.sim);
+        match resumed {
             Ok(Resumed::Continued) => 1,
             Ok(how) => {
                 m.output = how.note().into();
@@ -281,7 +304,7 @@ pub unsafe extern "C" fn load(at: *mut u8, length: usize, card: u32) -> u32 {
 /// Where the card is: 0 there is none, 1 in the phone, 2 outside.
 #[no_mangle]
 pub extern "C" fn card_place() -> u32 {
-    with(|m| match (&m.machine, &m.outside) {
+    with(|m| match (&m.machine, &m.outside.card) {
         (Some(machine), _) if machine.soc.mmc.card.is_some() => 1,
         (_, Some(_)) => 2,
         _ => 0,
@@ -297,14 +320,10 @@ pub extern "C" fn card_bytes() -> f64 {
 #[no_mangle]
 pub extern "C" fn card_move(inside: u32) {
     with(|m| {
-        let Some(machine) = &mut m.machine else { return };
-        let card = machine.soc.mmc.card.take().or(m.outside.take());
-        if inside != 0 {
-            frontend::restart_with(machine, card);
-        } else {
-            m.outside = card;
-            frontend::restart_with(machine, None);
-        }
+        m.change(|phone, outside| {
+            let card = phone.card.take().or(outside.card.take());
+            *(if inside != 0 { &mut phone.card } else { &mut outside.card }) = card;
+        });
     })
 }
 
@@ -313,7 +332,7 @@ pub extern "C" fn card_move(inside: u32) {
 pub extern "C" fn card_fit() {
     with(|m| {
         if let Some(machine) = &mut m.machine {
-            machine.soc.mmc.card = m.outside.take();
+            machine.soc.mmc.card = m.outside.card.take();
         }
     })
 }
@@ -334,7 +353,7 @@ fn replace(m: &mut Module, card: Card) {
     if let Some(machine) = &mut m.machine {
         machine.soc.mmc.card = None;
     }
-    m.outside = Some(card);
+    m.outside.card = Some(card);
 }
 
 /// Start to receive a card of this size, with `card_piece` and then `card_arrived`. Returns 1, or 0
@@ -455,4 +474,123 @@ pub extern "C" fn card_chunk(chunk: u32) {
         let piece = m.card().and_then(|c| c.chunk(chunk)).filter(|c| c.iter().any(|b| *b != 0)).map(<[u8]>::to_vec);
         m.output = piece.unwrap_or_default();
     })
+}
+
+/// Where the SIM card is: 0 there is none, 1 in the phone, 2 outside.
+#[no_mangle]
+pub extern "C" fn sim_place() -> u32 {
+    with(|m| match (&m.machine, &m.outside.sim) {
+        (Some(machine), _) if machine.soc.simif.sim.is_some() => 1,
+        (_, Some(_)) => 2,
+        _ => 0,
+    })
+}
+
+/// Put the SIM card in the phone, or take it out; either way the phone starts again.
+#[no_mangle]
+pub extern "C" fn sim_move(inside: u32) {
+    with(|m| {
+        m.change(|phone, outside| {
+            let sim = phone.sim.take().or(outside.sim.take());
+            *(if inside != 0 { &mut phone.sim } else { &mut outside.sim }) = sim;
+        })
+    })
+}
+
+/// Put the SIM card in a phone that has not been switched on yet.
+#[no_mangle]
+pub extern "C" fn sim_fit() {
+    with(|m| {
+        if let Some(machine) = &mut m.machine {
+            machine.soc.simif.sim = m.outside.sim.take();
+        }
+    })
+}
+
+/// Make a new SIM card, which replaces the one there is, outside.
+#[no_mangle]
+pub extern "C" fn sim_new() {
+    with(|m| replace_sim(m, Sim::new()))
+}
+
+fn replace_sim(m: &mut Module, sim: Sim) {
+    if let Some(machine) = &mut m.machine {
+        machine.soc.simif.sim = None;
+    }
+    m.outside.sim = Some(sim);
+}
+
+/// Take a SIM card from `sim_bytes`, outside. Returns 1, or 0 with a message.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn sim_open(at: *mut u8, length: usize) -> u32 {
+    let bytes = take(at, length);
+    with(|m| {
+        let sim = Sim::from_bytes(&bytes).map_err(|_| "the stored SIM card is damaged".to_string());
+        let result = sim.map(|sim| {
+            replace_sim(m, sim);
+            Vec::new()
+        });
+        m.result(result)
+    })
+}
+
+/// Put the SIM card in the output, to be stored.
+#[no_mangle]
+pub extern "C" fn sim_bytes() {
+    with(|m| m.output = m.sim().map(|s| s.to_bytes()).unwrap_or_default())
+}
+
+/// Put the contacts on the SIM card in the output, a line each: place, name and number, with tabs between.
+#[no_mangle]
+pub extern "C" fn sim_contacts() {
+    with(|m| {
+        let contacts = m.sim().map(|s| s.contacts()).unwrap_or_default();
+        let lines = contacts.iter().map(|c| format!("{}\t{}\t{}\n", c.place, c.name.replace(['\t', '\n', '\r'], " "), c.number));
+        m.output = lines.collect::<String>().into_bytes();
+    })
+}
+
+/// Add a contact. If the SIM card is in the phone, `sim_move` must follow, as after the next two.
+/// Returns 1 with the name as stored, or 0 with a message.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn sim_add(name: *mut u8, name_length: usize, number: *mut u8, length: usize) -> u32 {
+    let name = String::from_utf8_lossy(&take(name, name_length)).into_owned();
+    let number = String::from_utf8_lossy(&take(number, length)).into_owned();
+    with(|m| {
+        let Some(sim) = m.sim() else { return 0 };
+        let added = sim.add_contact(&name, &number);
+        m.result(added.map(|c| c.name.into_bytes()).map_err(|why| why.to_string()))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn sim_remove(place: usize) {
+    with(|m| m.sim().map(|s| s.remove_contact(place)));
+}
+
+/// Add everyone in a contacts file. Leaves a report in the output, and returns how many were added.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn sim_import(at: *mut u8, length: usize) -> u32 {
+    let file = take(at, length);
+    with(|m| {
+        let Some(sim) = m.sim() else { return 0 };
+        let report = sim.import(&file);
+        m.output = report.to_string().into_bytes();
+        report.added as u32
+    })
+}
+
+/// Put the contacts in the output as a contacts file.
+#[no_mangle]
+pub extern "C" fn sim_export() {
+    with(|m| m.output = m.sim().map(|s| s.export()).unwrap_or_default().into_bytes())
 }
