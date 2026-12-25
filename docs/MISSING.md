@@ -36,7 +36,7 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Documentation of the DSP core and of the messages between it and the MCU | Mailbox and message layouts come from the firmware's own code and crash dumps |
 | Meaning of the shared value table (IDs 2 to 14) | Published with zero values. The audio code reads 2 to 8 |
 | Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), f0 (03), ed (03, 86, 87), fd (25, 26) | None is sent. No harm seen so far |
-| Radio: GSM and WCDMA | No network. The signal icon shows no coverage |
+| Radio: GSM and WCDMA | No network. The signal icon shows no coverage. A study showed that bars, a name and calls can be made to work: see [network-study.md](network-study.md) |
 | Sound | Music and tones play. The MCU decodes and mixes music itself, so the DSP's program is not needed for it. Ring sizes, block lengths and the loudness of tones are ours. Loudspeaker, earpiece and headset are not told apart, and the phone's own amplifier and equalizer settings are ignored |
 | Microphone | Recording rings run, and carry silence |
 | Speech codecs, echo control | None |

@@ -6,7 +6,7 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Pretend network | Signal bars and an operator name, then texts and calls between the emulator and the computer | Very large. It needs a stand-in for the whole radio side. The SIM card it depends on is done |
+| Pretend network | Signal bars and an operator name, then calls and texts between the emulator and the computer | Large, but less than we thought. A [study](network-study.md) got bars, a name, calls in both directions (without speech) and most of sending a text to work with temporary code. Receiving texts, speech and internet are open |
 
 ## Later
 
