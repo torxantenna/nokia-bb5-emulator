@@ -36,6 +36,25 @@ impl Pace {
     }
 }
 
+/// What to show of the phone besides its displays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Looks {
+    /// How bright to show the displays, in percent. Without their light they can still be read, as in
+    /// daylight.
+    pub screen: u8,
+    /// The keypad is lit.
+    pub keypad: bool,
+    pub vibrating: bool,
+}
+
+impl Looks {
+    pub fn of(m: &Machine) -> Looks {
+        let cbus = &m.soc.cbus;
+        let light = cbus.screen_light() as u32 * 45 / 127;
+        Looks { screen: 55 + light as u8, keypad: cbus.keypad_light(), vibrating: !cbus.off && m.soc.dsp.vibrating }
+    }
+}
+
 /// Samples to have in hand before playing: 60 ms.
 const LEAD: usize = 48 * 60;
 

@@ -104,7 +104,11 @@ const pixels = page => page.evaluate(() => {
     await page.keyboard.up('Enter');
     await exact(LATER + 96e6 * 3);
     check(hash(Buffer.from(await pixels(page))) !== question, 'the OK key does something');
+    const lit = () => page.evaluate(() => [document.body.style.getPropertyValue('--light'), document.getElementById('keys').className].join(' '));
+    check(await lit() === '100% lit', 'which lights the screen and the keypad');
     await page.screenshot({ path: path.join(out, 'answered.png') });
+    await exact(LATER + 96e6 * 28);
+    check(await lit() === '55% ', 'and they go out by themselves');
     // The Restart button keeps the flash and starts at the beginning.
     await page.click('#restart');
     await status('The phone is on');

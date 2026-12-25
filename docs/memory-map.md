@@ -58,6 +58,15 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x1500000 | PPM, language pack |
 | 0x1be0000 | PM and user files, 0x2420000 bytes; the content image lies inside, at 0x1fc0000-0x2ae0000 |
 
+## BETTY registers in use
+
+| Register | Use |
+|---|---|
+| 1, 3 | Interrupt status and mask: bit 7 current measured |
+| 5 | Brightness of the light behind the displays, bits 0-6 |
+| 8, 0xc | Current measurement: bit 6 starts it; its length |
+| 9 | Lights: bit 7 keypad (inferred), bit 8 displays, bit 9 unknown |
+
 ## SIM card interface, 0x20036000
 
 | Offset | Use |

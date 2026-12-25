@@ -48,7 +48,8 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Bluetooth | No answer |
 | Camera (I2C address 0x10) | No answer |
 | Serial streams (ring DMA at 0x20042400) | Registers hold values, no data moves |
-| Vibration, lights | Ignored; the lights are not shown |
+| Lights | Shown. That BETTY's register 9 bit 7 is the keypad's light is inferred from when it goes on and off. Bit 9, a third light, was never seen in use. Without its light the screen is shown darker; how it looks on a real phone was not compared |
+| Vibration | Shown. The DSP drives the motor; its strength is ignored |
 
 ## The SIM card
 

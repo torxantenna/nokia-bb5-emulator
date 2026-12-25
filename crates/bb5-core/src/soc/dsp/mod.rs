@@ -47,6 +47,10 @@ const ALIVE: u8 = 0xda;
 
 /// Audio device; see `audio`.
 const AUDIO: u8 = 0xf3;
+/// Vibration, a setting (message 0x34) of the audio device: its number, a count of one block, and the
+/// block's type and length. An on switch and a signed strength follow, big-endian. The firmware gives
+/// full strength to get the motor going, then less, and brakes it with a negative one.
+const VIBRATE: [u8; 10] = [0x00, 0x34, 0x00, 0x24, 0x00, 0x01, 0x00, 0x0e, 0x00, 0x08];
 
 /// Buffers for messages to the MCU, used in turn, after the audio rings in shared memory.
 const BUFFERS: u32 = 32;
@@ -86,6 +90,8 @@ pub struct Dsp {
     later: Vec<(u64, Vec<u8>)>,
     next_buffer: u32,
     audio: audio::Audio,
+    /// The phone is shaking.
+    pub vibrating: bool,
     /// Phonet messages, both ways: cycle, from the MCU, bytes.
     pub log: Vec<(u64, bool, Vec<u8>)>,
 }
@@ -216,6 +222,9 @@ impl Dsp {
     /// Act on a Phonet message from the MCU.
     fn message(&mut self, bytes: Vec<u8>, now: u64, sdram: &mut [u8]) {
         self.log.push((now, true, bytes.clone()));
+        if let Some(&[_, on, high, low]) = bytes.get(6..).and_then(|b| b.strip_prefix(&VIBRATE)) {
+            self.vibrating = bytes[3] == AUDIO && on != 0 && i16::from_be_bytes([high, low]) > 0;
+        }
         match bytes[..] {
             [_, _, _, ALIVE, ..] => self.send(&[MEDIUM, MCU, DEVICE, ALIVE, 0, 4, 0, 0, 0, 0], now, sdram),
             [_, _, _, AUDIO, _, _, object, audio::ENGINE, ref request @ ..] => {
@@ -276,4 +285,20 @@ impl State for Link {
         Ok(())
     }
 }
-crate::state::state!(Dsp { link, due, ringing, pool, outgoing, later, next_buffer, audio } skip { log });
+crate::state::state!(Dsp { link, due, ringing, pool, outgoing, later, next_buffer, audio, vibrating } skip { log });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vibrates_until_braked() {
+        let mut dsp = Dsp::default();
+        let mut send = |on, strength: i16| {
+            let [high, low] = strength.to_be_bytes();
+            dsp.message([&[MEDIUM, DEVICE, MCU, AUDIO, 0, 14][..], &VIBRATE, &[0, on, high, low]].concat(), 0, &mut []);
+            dsp.vibrating
+        };
+        assert_eq!([(1, 0x7fff), (1, 0x38eb), (1, -0x7fff), (1, 0), (0, 0)].map(|(on, s)| send(on, s)), [true, true, false, false, false]);
+    }
+}

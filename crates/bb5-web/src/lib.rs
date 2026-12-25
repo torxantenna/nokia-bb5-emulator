@@ -4,7 +4,7 @@
 //! that return bytes leave them in one output buffer, valid until the next call.
 
 use bb5_core::controls::CONTROLS;
-use bb5_core::frontend::{self, describe, Pace, Resumed, Slots};
+use bb5_core::frontend::{self, describe, Looks, Pace, Resumed, Slots};
 use bb5_core::sim::Sim;
 use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
@@ -223,6 +223,15 @@ pub extern "C" fn picture(display: usize) -> f64 {
     with(|m| {
         let panel = m.machine.as_ref().and_then(|m| m.soc.lcd.panels.get(display));
         panel.map_or(0.0, |p| p.changes as f64 * 2.0 + p.visible() as u8 as f64)
+    })
+}
+
+/// How bright to show the displays in percent, plus 256 with the keypad lit and 512 while vibrating.
+#[no_mangle]
+pub extern "C" fn looks() -> u32 {
+    with(|m| {
+        let looks = m.machine.as_ref().map(Looks::of);
+        looks.map_or(100, |l| l.screen as u32 | (l.keypad as u32) << 8 | (l.vibrating as u32) << 9)
     })
 }
 
