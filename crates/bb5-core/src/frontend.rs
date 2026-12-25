@@ -1,5 +1,6 @@
 //! What the browser and desktop front ends have in common.
 
+use crate::sim::Sim;
 use crate::soc::sd::Card;
 use crate::soc::timer::CPU_HZ;
 use crate::state::Error;
@@ -87,7 +88,7 @@ pub enum Resumed {
     Continued,
     /// Saved by an earlier version of the emulator, so only what is in its flash is of use.
     Upgraded,
-    /// Its memory card has changed since, or is another one.
+    /// Its memory card or SIM card has changed since, or is another one.
     OtherCard,
 }
 
@@ -97,20 +98,47 @@ impl Resumed {
         match self {
             Resumed::Continued => "",
             Resumed::Upgraded => "The phone was saved by an earlier version of the emulator: its settings and data are kept, and it starts again",
-            Resumed::OtherCard => "The memory card was changed, so the phone starts again",
+            Resumed::OtherCard => "The memory card or the SIM card was changed, so the phone starts again",
         }
     }
 }
 
-/// Give a phone fresh from `Machine::new` what `Machine::save` stored, and its card. Unless it can
-/// go on, it is switched on again. After an error the machine is no longer usable, but still has the card.
-pub fn resume(m: &mut Machine, saved: &[u8], card: Option<Card>) -> Result<Resumed, Error> {
-    m.soc.mmc.card = card;
+/// What can be put in a phone.
+#[derive(Default)]
+pub struct Slots {
+    pub card: Option<Card>,
+    pub sim: Option<Sim>,
+}
+
+impl Slots {
+    pub fn take(m: &mut Machine) -> Slots {
+        Slots { card: m.soc.mmc.card.take(), sim: m.soc.simif.sim.take() }
+    }
+
+    /// Put into a phone that is not running.
+    pub fn fit(self, m: &mut Machine) {
+        m.soc.mmc.card = self.card;
+        m.soc.simif.sim = self.sim;
+    }
+}
+
+/// Give a phone fresh from `Machine::new` what `Machine::save` stored, and its cards. Unless it can go
+/// on, it is switched on again. A phone saved without a SIM goes on without, and leaves it in `slots`.
+/// After an error the machine is no longer usable, and `slots` is as it was.
+pub fn resume(m: &mut Machine, saved: &[u8], slots: &mut Slots) -> Result<Resumed, Error> {
     let how = match m.load(saved) {
-        Ok(then) if then == m.cards() => return Ok(Resumed::Continued),
-        Ok(_) => Resumed::OtherCard,
+        Ok(then) => {
+            let sim = if then[1] == 0 { slots.sim.take() } else { None };
+            std::mem::take(slots).fit(m);
+            slots.sim = sim;
+            if then == m.cards() {
+                return Ok(Resumed::Continued);
+            }
+            Resumed::OtherCard
+        }
         Err(Error::Format) => {
             m.load_flash(saved)?;
+            std::mem::take(slots).fit(m);
             Resumed::Upgraded
         }
         Err(e) => return Err(e),
@@ -120,10 +148,10 @@ pub fn resume(m: &mut Machine, saved: &[u8], card: Option<Card>) -> Result<Resum
     Ok(how)
 }
 
-/// Switch the phone off and on, whatever it was doing, with this card in its slot. The phone looks for
-/// a card only when it starts, and holds on to what it knows of that one.
-pub fn restart_with(m: &mut Machine, card: Option<Card>) -> Stop {
-    m.soc.mmc.card = card;
+/// Switch the phone off and on, whatever it was doing, with these cards in it. The phone looks for
+/// them only when it starts, and holds on to what it knows of them.
+pub fn restart_with(m: &mut Machine, slots: Slots) -> Stop {
+    slots.fit(m);
     m.power_on();
     switch_on(m)
 }
@@ -165,6 +193,26 @@ mod tests {
         assert!(s.next(48_000)[0] < 0.001);
         s.push(&[[0; 2]; 100 * LEAD]);
         assert_eq!(s.waiting.len(), LEAD);
+    }
+
+    #[test]
+    fn a_phone_saved_without_a_sim_leaves_it_out() {
+        let phone = || Machine::new(vec![0; 1 << 20]);
+        let empty = phone().save();
+        let slots = || Slots { sim: Some(Sim::new()), ..Default::default() };
+        let (mut m, mut spare) = (phone(), slots());
+        assert_eq!(resume(&mut m, &empty, &mut spare), Ok(Resumed::Continued));
+        assert!(m.soc.simif.sim.is_none() && spare.sim.is_some());
+        spare.fit(&mut m);
+        let with = m.save();
+        let (mut m, mut same) = (phone(), slots());
+        assert_eq!(resume(&mut m, &with, &mut same), Ok(Resumed::Continued));
+        assert!(m.soc.simif.sim.is_some() && same.sim.is_none());
+        let mut changed = slots();
+        changed.sim.as_mut().unwrap().add_contact("Ann", "1").unwrap();
+        assert_eq!(resume(&mut phone(), &with, &mut changed), Ok(Resumed::OtherCard));
+        let mut kept = slots();
+        assert!(resume(&mut phone(), b"BB5STA06", &mut kept).is_err() && kept.sim.is_some());
     }
 
     #[test]

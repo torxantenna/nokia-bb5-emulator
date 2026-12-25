@@ -4,9 +4,10 @@ An emulator for the Nokia 6555b (RM-289), a BB5 phone with the RAP3G chip. It ru
 browser or as a desktop program. Both use the same Rust core, so they behave the same to the instruction.
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
-the fold, clock, power off and on, key tones, ringtones and music, a memory card, and saving the phone.
+the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
+card with contacts, messages and PIN, and saving the phone.
 
-**Does not:** SIM card, network and calls, microphone, Bluetooth, USB, camera. The DSP, the radio and the boot
+**Does not:** network and calls, microphone, Bluetooth, USB, camera. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -38,6 +39,29 @@ The phone is saved beside the zip, as `firmware.phone`, when you close the windo
 Linux with X11 only. Building it on Linux needs the ALSA development files (`libasound2-dev` on Debian and Ubuntu), or
 `--no-default-features` for a version without sound.
 
+## SIM card
+
+A new phone has a SIM card we made up, for the test network 001 01, so there is never a signal. Its PIN is 0000 and
+is not asked for unless you switch that on, under Menu, Settings, Security. After three wrong ones, the PUK is 12345678.
+
+Its contacts (up to 250) can be changed from the computer. In the browser, use the panel "SIM card": add, remove, import
+a contacts file (.vcf), export one. On the desktop, drop a contacts file on the window, or close it and use:
+
+```bash
+cargo run --release -p bb5-cli -- sim list firmware.sim
+```
+```bash
+cargo run --release -p bb5-cli -- sim import firmware.sim people.vcf
+```
+
+`sim add`, `sim remove`, `sim export` and `sim new` work the same way. The SIM is kept beside the zip, as
+`firmware.sim`, apart from the phone. Ctrl+I takes it out or puts it in, `--no-sim` starts without it, and `--sim FILE` uses
+another one. Each change makes the phone start again. Phones saved by earlier versions have none until you put it in.
+
+A SIM holds one number to a name, and names of up to 18 characters, or 15 or 8 with letters outside the basic
+alphabet. The emulator says which names it shortened. In the phone, contacts are saved to the phone's own memory unless you
+choose otherwise under Menu, Addr. Book, Settings, Memory in use, where the SIM is called Smart Chip.
+
 ## Memory card
 
 In the browser, use the buttons under "Memory card". On the desktop, drop files on the window; the card is kept beside the
@@ -59,7 +83,8 @@ cargo run --release -p bb5-cli -- card get firmware.card Images/photo.jpg
 Digits, `*`, `#`; arrows and Enter; Q and E for the soft keys; S to send; Esc to end, held to switch off or on;
 Page up and down for the volume; F for the fold. The keys on the screen work too.
 
-On the first start, press OK at "Start up phone without Smart Chip?" and the right soft key (Exit) at the date and time.
+On the first start, press the right soft key (Exit) at the date and time to leave them as they are. Without its SIM
+card, the phone first asks "Start up phone without Smart Chip?"; press OK.
 
 ## Speed
 
@@ -73,7 +98,7 @@ it at full speed.
 screenshots, saved states. Run it without arguments for the options.
 
 ```bash
-cargo run --release -p bb5-cli -- run firmware.zip --key select@19 --key right-soft@45.2 --count 5280000000 --screens idle
+cargo run --release -p bb5-cli -- run firmware.zip --key right-soft@45.2 --count 5280000000 --screens idle
 ```
 
 ## Layout
@@ -82,7 +107,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --key select@19 --key right-s
 |---|---|
 | `crates/bb5-fw` | Firmware files, flash image |
 | `crates/bb5-card` | Files on the memory card |
-| `crates/bb5-core` | CPU, devices, DSP stand-in, keys, saved state |
+| `crates/bb5-core` | CPU, devices, SIM card, DSP stand-in, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
 

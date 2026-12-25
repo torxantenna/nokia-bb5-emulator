@@ -85,6 +85,7 @@ fn sim(args: &[String]) -> Result<(), String> {
         ["new", path] => std::fs::write(path, Sim::new().to_bytes()).map_err(|e| format!("{path}: {e}")),
         [command, path, ref rest @ ..] => {
             let mut sim = open_sim(path)?;
+            let before = sim.fingerprint();
             match (command, rest) {
                 ("list", []) => {
                     for c in sim.contacts() {
@@ -107,7 +108,7 @@ fn sim(args: &[String]) -> Result<(), String> {
                 ("export", [file]) => std::fs::write(file, sim.export()).map_err(|e| format!("{file}: {e}"))?,
                 _ => return Err(USAGE.into()),
             }
-            if sim.take_changed() {
+            if sim.fingerprint() != before {
                 std::fs::write(path, sim.to_bytes()).map_err(|e| format!("{path}: {e}"))?;
             }
             Ok(())

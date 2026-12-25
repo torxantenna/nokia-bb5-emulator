@@ -12,13 +12,14 @@ if (!zip) {
   process.exit(0);
 }
 const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'bb5-'));
+fs.mkdirSync(out, { recursive: true });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const check = (ok, what) => {
   console.log(`${ok ? 'ok    ' : 'FAILED'} ${what}`);
   if (!ok) process.exitCode = 1;
 };
-const SECONDS = 19;
+const SECONDS = 24;
 const CYCLES = SECONDS * 96e6;
 
 const server = http.createServer((request, response) => {
@@ -36,6 +37,13 @@ const pixels = page => page.evaluate(() => {
 
 (async () => {
   const bb5 = path.join(__dirname, '../target/release/bb5');
+  const sim = path.join(out, 'test.sim'), contacts = path.join(out, 'people.vcf');
+  fs.rmSync(sim, { force: true });
+  execFileSync(bb5, ['sim', 'new', sim]);
+  fs.writeFileSync(contacts, ['Ann Example:+15550100123', 'Анна Иванова:5550101', 'No Number:'].map(person => {
+    const [name, number] = person.split(':');
+    return `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:${name}\r\n${number && `TEL:${number}\r\n`}END:VCARD\r\n`;
+  }).join(''));
   const card = path.join(out, 'test card.img'), note = path.join(out, 'note.txt');
   fs.rmSync(card, { force: true });
   fs.writeFileSync(note, 'A note.\n'.repeat(5000));
@@ -44,7 +52,7 @@ const pixels = page => page.evaluate(() => {
   // The native run writes its card back, so it gets a copy.
   fs.copyFileSync(card, `${card}.native`);
   const native = execFileSync(bb5,
-    ['run', zip, '--quiet', '--card', `${card}.native`, '--count', String(CYCLES), '--screens', path.join(out, 'native')],
+    ['run', zip, '--quiet', '--card', `${card}.native`, '--sim', sim, '--count', String(CYCLES), '--screens', path.join(out, 'native')],
     { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
   const instructions = +native.match(/after (\d+) instructions/)[1];
   const expected = fs.readFileSync(path.join(out, 'native-main.ppm')).subarray(-240 * 320 * 3);
@@ -89,13 +97,13 @@ const pixels = page => page.evaluate(() => {
     const LATER = CYCLES + 5 * 96e6;
     const again = await exact(LATER);
     check(again.cycles === LATER && again.instructions > instructions, 'a saved phone continues after a reload');
-    // "Start up phone without Smart Chip?" goes away when OK is pressed.
+    // With its SIM card, the phone asks for the date and time; "Next" goes to the next field.
     const question = hash(Buffer.from(await pixels(page)));
     await page.keyboard.down('Enter');
     await exact(LATER + 96e6 * 0.1);
     await page.keyboard.up('Enter');
     await exact(LATER + 96e6 * 3);
-    check(hash(Buffer.from(await pixels(page))) !== question, 'the OK key answers the first question');
+    check(hash(Buffer.from(await pixels(page))) !== question, 'the OK key does something');
     await page.screenshot({ path: path.join(out, 'answered.png') });
     // The Restart button keeps the flash and starts at the beginning.
     await page.click('#restart');
@@ -121,6 +129,30 @@ const pixels = page => page.evaluate(() => {
     fs.copyFileSync(await (await image).path(), `${card}.saved`);
     check(execFileSync(bb5, ['card', 'list', `${card}.saved`], { encoding: 'utf8' }).includes('answered.png'), 'the saved card image can be read');
     await page.screenshot({ path: path.join(out, 'card.png'), fullPage: true });
+    // Contacts from the computer, and back.
+    const people = () => page.locator('#contacts li').allTextContents();
+    await page.setInputFiles('#import-contacts', contacts);
+    await status('2 contacts added');
+    check(await page.locator('#status').textContent().then(text => text.includes('No Number')), 'the page says who was left out');
+    await page.fill('#contact-name', 'Zoë with a very long name');
+    await page.fill('#contact-number', '555 0102');
+    await page.click('#contact button');
+    await status('Zoë with a very.');
+    await page.reload();
+    await status('Continued');
+    check(String(await people()) === ['Ann Example+15550100123Remove', 'Zoë with a very5550102Remove', 'Анна Иванова5550101Remove'].join(), `contacts are there after a reload: ${await people()}`);
+    await page.click('#contacts li:has-text("Zoë") button');
+    await status('removed');
+    const saved = page.waitForEvent('download');
+    await page.click('#export-contacts');
+    execFileSync(bb5, ['sim', 'import', sim, await (await saved).path()]);
+    check(execFileSync(bb5, ['sim', 'list', sim], { encoding: 'utf8' }) === '   1 Ann Example        +15550100123\n   2 Анна Иванова       5550101\n', 'and come back as they went in');
+    await page.click('#move-sim');
+    await status('without its SIM');
+    await page.reload();
+    await status('Continued');
+    check((await page.locator('#sim-state').textContent()).startsWith('Taken out, 2'), 'the SIM card stays out');
+    await page.screenshot({ path: path.join(out, 'sim.png'), fullPage: true });
     await page.setViewportSize({ width: 380, height: 800 });
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page fits a phone screen');
     await page.screenshot({ path: path.join(out, 'narrow.png'), fullPage: true });
