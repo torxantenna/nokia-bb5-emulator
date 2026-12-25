@@ -141,6 +141,15 @@ impl Sim {
         // The rest of long numbers.
         records(0x6f4a, RECORDS, PIN1, 13, 5);
         records(0x6f4b, RECORDS, PIN2, 13, 5);
+        // How to send messages: through the made-up centre +1 555 010 0000, as plain text, kept for a day.
+        let mut settings = vec![0xff; 40];
+        settings[..12].copy_from_slice(b"Test network");
+        settings[12] = 0xe1;
+        settings[25..32].copy_from_slice(&[&[7, 0x91], &swapped("15550100000")[..5]].concat());
+        settings[32] = 0xf0;
+        settings[37..].copy_from_slice(&[0, 0, 167]);
+        sim.set_record(TELECOM, 0x6f42, 0, &settings);
+        sim.changed = false;
         let messages = sim.file_mut(TELECOM, 0x6f3c).unwrap();
         messages.data.iter_mut().step_by(176).for_each(|status| *status = 0);
         for (id, kind) in [(0x6f4a, 0), (0x6f4b, 0), (0x6f47, 0)] {

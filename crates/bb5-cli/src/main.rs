@@ -12,7 +12,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: bb5 info ZIP
        bb5 --keys
        bb5 card new FILE [MEGABYTES] | list FILE | add FILE FROM [TO] | get FILE FROM [TO] | remove FILE NAME
-       bb5 sim new FILE
+       bb5 sim new FILE | list FILE | add FILE NAME NUMBER | remove FILE PLACE | import FILE VCF | export FILE VCF
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
@@ -83,6 +83,35 @@ fn sim(args: &[String]) -> Result<(), String> {
     match args[..] {
         ["new", path] if Path::new(path).exists() => Err(format!("{path} exists already")),
         ["new", path] => std::fs::write(path, Sim::new().to_bytes()).map_err(|e| format!("{path}: {e}")),
+        [command, path, ref rest @ ..] => {
+            let mut sim = open_sim(path)?;
+            match (command, rest) {
+                ("list", []) => {
+                    for c in sim.contacts() {
+                        println!("{:>4} {:<18} {}", c.place + 1, c.name, c.number);
+                    }
+                }
+                ("add", [name, number]) => {
+                    let stored = sim.add_contact(name, number).map_err(|why| format!("{name} was not added: {why}"))?;
+                    if stored.name != name.trim() {
+                        println!("The name {name} is stored as {}.", stored.name);
+                    }
+                }
+                ("remove", [place]) => {
+                    let place = place.parse::<usize>().ok().and_then(|p| p.checked_sub(1));
+                    if !place.is_some_and(|p| sim.remove_contact(p)) {
+                        return Err("no contact has this number; bb5 sim list shows them".into());
+                    }
+                }
+                ("import", [file]) => println!("{}", sim.import(&std::fs::read(file).map_err(|e| format!("{file}: {e}"))?)),
+                ("export", [file]) => std::fs::write(file, sim.export()).map_err(|e| format!("{file}: {e}"))?,
+                _ => return Err(USAGE.into()),
+            }
+            if sim.take_changed() {
+                std::fs::write(path, sim.to_bytes()).map_err(|e| format!("{path}: {e}"))?;
+            }
+            Ok(())
+        }
         _ => Err(USAGE.into()),
     }
 }
