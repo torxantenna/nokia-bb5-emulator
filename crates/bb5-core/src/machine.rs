@@ -70,25 +70,27 @@ impl Machine {
         let mut plain = Vec::new();
         self.soc.save(&mut plain);
         self.cpu.save(&mut plain);
-        self.card().save(&mut plain);
+        self.cards().save(&mut plain);
         state::pack(&plain)
     }
 
-    /// Stands for the memory card's contents. The phone remembers much of them, so a saved phone can
-    /// only go on with the same card as it was.
-    pub fn card(&self) -> u64 {
-        self.soc.mmc.card.as_ref().map_or(0, |c| c.fingerprint())
+    /// Stand for the contents of the memory card and the SIM, zero for none. The phone remembers much
+    /// of them, so a saved phone can only go on with the same ones as they were.
+    pub fn cards(&self) -> [u64; 2] {
+        let sim = self.soc.simif.sim.as_ref().map_or(0, |s| s.fingerprint());
+        [self.soc.mmc.card.as_ref().map_or(0, |c| c.fingerprint()), sim]
     }
 
     /// Continue from a saved state. The phone must be new, with the same firmware; after an error it
-    /// is no longer usable. Returns what `card` was then; the card itself is not in the saved state.
-    pub fn load(&mut self, saved: &[u8]) -> Result<u64, state::Error> {
+    /// is no longer usable. Returns what `cards` was then; the cards themselves are not in the saved state.
+    pub fn load(&mut self, saved: &[u8]) -> Result<[u64; 2], state::Error> {
         let plain = state::unpack(saved)?;
         let from = &mut &plain[..];
         self.soc.load(from)?;
         self.cpu.load(from)?;
-        let card = state::read(from)?;
-        if from.is_empty() { Ok(card) } else { Err(state::Error::Damaged) }
+        let mut cards = [0; 2];
+        cards.load(from)?;
+        if from.is_empty() { Ok(cards) } else { Err(state::Error::Damaged) }
     }
 
     /// What the phone has stored in its flash, without the running program.

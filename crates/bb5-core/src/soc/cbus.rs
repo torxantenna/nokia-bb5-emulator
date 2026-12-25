@@ -17,7 +17,11 @@ const CURRENT_UNIT: u64 = CPU_HZ / 4;
 /// AVILMA SIM card interface: control register, and its timer (32,768 Hz, inferred from the
 /// firmware loading 65,530 for 2 s). The driver uses the timer to give up on a silent card.
 const SIM_CONTROL: usize = 0x1c;
-const SIM_TIMER_START: u16 = 1 << 3;
+const SIM_TIMER_START: u16 = 1;
+/// The timer starts over with each byte on the line: the longest silence allowed, not a pause to
+/// keep. Inferred: the driver sets this bit when it waits for the card, and another before it sends.
+const SIM_TIMER_SILENCE: u16 = 1 << 2;
+const SIM_POWER: u16 = 1 << 3;
 const SIM_TIMER: usize = 0x1d;
 const SIM_TIMER_IRQ: u16 = 1 << 10;
 /// AVILMA's clock, free-running from power-on: day and second, hour and minute, and the alarm's hour
@@ -58,8 +62,6 @@ pub struct Cbus {
     current_due: Option<u64>,
     /// Cycle at which the SIM timer runs out.
     sim_due: Option<u64>,
-    /// The SIM timer has been loaded since it last started.
-    sim_loaded: bool,
     /// Time on the clock in seconds, and the cycle at which it goes up.
     clock: u32,
     clock_due: u64,
@@ -80,7 +82,7 @@ impl Default for Cbus {
         let mut adc = [0; 16];
         adc[ADC_BATTERY] = 640;
         adc[ADC_BSI] = 640;
-        Cbus { data: 0, adc, registers: [0; 0x40], chip, current_due: None, sim_due: None, sim_loaded: false, clock: 0, clock_due: CPU_HZ, off: false, touched: Default::default() }
+        Cbus { data: 0, adc, registers: [0; 0x40], chip, current_due: None, sim_due: None, clock: 0, clock_due: CPU_HZ, off: false, touched: Default::default() }
     }
 }
 
@@ -166,7 +168,6 @@ impl Cbus {
         }
         if self.sim_due.is_some_and(|due| now >= due) {
             self.sim_due = None;
-            self.chip[AVILMA][SIM_CONTROL] &= !SIM_TIMER_START;
             self.chip[AVILMA][IRQ_STATUS] |= SIM_TIMER_IRQ;
         }
         if now >= self.clock_due {
@@ -187,6 +188,21 @@ impl Cbus {
         }
     }
 
+    pub fn sim_powered(&self) -> bool {
+        self.chip[AVILMA][SIM_CONTROL] & SIM_POWER != 0
+    }
+
+    /// A byte passed between phone and SIM card.
+    pub fn sim_byte(&mut self, now: u64) {
+        if self.sim_due.is_some() && self.chip[AVILMA][SIM_CONTROL] & SIM_TIMER_SILENCE != 0 {
+            self.sim_due = Some(now + Self::sim_time(self.chip[AVILMA][SIM_TIMER]));
+        }
+    }
+
+    fn sim_time(count: u16) -> u64 {
+        count as u64 * CPU_HZ / SLEEP_HZ
+    }
+
     fn chip_write(&mut self, slave: usize, reg: usize, v: u16, now: u64) {
         if (slave, reg) == (BETTY, CURRENT_CONTROL) {
             if v & CURRENT_START == 0 {
@@ -195,17 +211,17 @@ impl Cbus {
                 self.current_due = Some(now + self.chip[BETTY][CURRENT_TIMER].max(1) as u64 * CURRENT_UNIT);
             }
         }
-        if (slave, reg) == (AVILMA, SIM_TIMER) {
-            self.sim_loaded = true;
+        // The start bit is often written back unchanged while others change; only setting it, or a
+        // new count, starts the timer. For waits over 2 s the driver writes just the count again.
+        let started = self.chip[AVILMA][SIM_CONTROL] & SIM_TIMER_START != 0;
+        if (slave, reg) == (AVILMA, SIM_TIMER) && started {
+            self.sim_due = Some(now + Self::sim_time(v));
         }
         if (slave, reg) == (AVILMA, SIM_CONTROL) {
-            // The bit is often written back unchanged while other bits change; only a fresh start
-            // or a new count restarts the timer.
             if v & SIM_TIMER_START == 0 {
                 self.sim_due = None;
-            } else if self.sim_due.is_none() || self.sim_loaded {
-                self.sim_loaded = false;
-                self.sim_due = Some(now + self.chip[AVILMA][SIM_TIMER] as u64 * CPU_HZ / SLEEP_HZ);
+            } else if !started {
+                self.sim_due = Some(now + Self::sim_time(self.chip[AVILMA][SIM_TIMER]));
             }
         }
         self.off |= (slave, reg) == (AVILMA, WATCHDOG) && v & 0x3f == 0;
@@ -224,7 +240,7 @@ impl Cbus {
     }
 }
 
-crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, sim_loaded, clock, clock_due, off } skip { touched });
+crate::state::state!(Cbus { data, adc, registers, chip, current_due, sim_due, clock, clock_due, off } skip { touched });
 
 #[cfg(test)]
 mod tests {
@@ -258,7 +274,7 @@ mod tests {
         write(&mut c, SIM_TIMER, 32_768, 0);
         write(&mut c, SIM_CONTROL, SIM_TIMER_START, 0);
         // Rewriting the bit with another one does not restart the count.
-        write(&mut c, SIM_CONTROL, SIM_TIMER_START | 1, CPU_HZ / 2);
+        write(&mut c, SIM_CONTROL, SIM_TIMER_START | SIM_POWER, CPU_HZ / 2);
         assert_eq!(c.sim_due, Some(CPU_HZ));
         c.run(CPU_HZ - 1);
         assert!(!c.interrupt(AVILMA));
@@ -267,6 +283,15 @@ mod tests {
         write(&mut c, IRQ_STATUS, SIM_TIMER_IRQ, CPU_HZ);
         assert!(!c.interrupt(AVILMA));
         assert_eq!(c.sim_due, None);
+        write(&mut c, SIM_TIMER, 3277, CPU_HZ);
+        assert_eq!(c.sim_due.map(|due| due / (CPU_HZ / 100)), Some(110));
+        // Only as a limit to silence does it start over with each byte.
+        let due = c.sim_due;
+        c.sim_byte(CPU_HZ + 5);
+        assert_eq!(c.sim_due, due);
+        write(&mut c, SIM_CONTROL, SIM_TIMER_START | SIM_TIMER_SILENCE, CPU_HZ + 5);
+        c.sim_byte(CPU_HZ + 5);
+        assert_eq!(c.sim_due, due.map(|due| due + 5));
     }
 
     #[test]

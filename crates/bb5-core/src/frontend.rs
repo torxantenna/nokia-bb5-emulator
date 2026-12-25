@@ -107,7 +107,7 @@ impl Resumed {
 pub fn resume(m: &mut Machine, saved: &[u8], card: Option<Card>) -> Result<Resumed, Error> {
     m.soc.mmc.card = card;
     let how = match m.load(saved) {
-        Ok(then) if then == m.card() => return Ok(Resumed::Continued),
+        Ok(then) if then == m.cards() => return Ok(Resumed::Continued),
         Ok(_) => Resumed::OtherCard,
         Err(Error::Format) => {
             m.load_flash(saved)?;
