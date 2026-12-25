@@ -5,7 +5,6 @@ What could be added next, in the suggested order. Nothing here is started or pro
 
 | Feature | What you would get | Effort and risk |
 |---|---|---|
-| Java games and apps | Check that the built-in games run at a good speed with sound, and fix what does not. Installing your own from the memory card could follow | Small to medium. Not tested properly yet |
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
 | Lights and vibration | Keypad glow, and the phone shaking on screen when it vibrates | Small |
 | Charger and battery | Plug in a charger and set the battery level | Small to medium. The charging circuit is undocumented |
@@ -19,10 +18,12 @@ Bluetooth and USB: a lot of work for little to see on screen.
 ## What would help
 
 - Listening to the sound on a real computer. So far it was only checked by measurement.
-- A backup of the permanent memory of a real RM-289. It would replace the made-up battery and calibration values, and
-  show how a phone that has been set up behaves.
+- A backup of the permanent memory of a real RM-289. It would replace the made-up battery and calibration values,
+  might hold the certificates for the built-in games, and show how a phone that has been set up behaves.
 
 ## Done
 
 - Sound and the memory card
 - Virtual SIM card, with contacts managed from the computer
+- Java games and apps of your own, from the memory card, and a clock that starts with the computer's time. The signed games in the
+  firmware still need certificates that we lack

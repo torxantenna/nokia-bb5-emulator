@@ -17,3 +17,5 @@ node_modules/
 *.img
 *.sim
 *.vcf
+*.jar
+*.jad
