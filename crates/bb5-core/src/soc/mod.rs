@@ -16,6 +16,7 @@ pub mod ring;
 pub mod otg;
 pub mod mmc;
 pub mod sd;
+pub mod simif;
 pub mod xti;
 
 use crate::cpu::Bus;
@@ -65,6 +66,7 @@ pub struct Soc {
     pub ring: ring::Ring,
     pub otg: otg::Otg,
     pub mmc: mmc::Mmc,
+    pub simif: simif::SimIf,
     /// Hardware semaphores shared with the DSP: true while free. Reading takes one.
     semaphores: [bool; 31],
     /// Scheduler tick, then the microsecond event timer.
@@ -133,6 +135,7 @@ impl Soc {
             ring: Default::default(),
             otg: Default::default(),
             mmc: Default::default(),
+            simif: Default::default(),
             semaphores: [false; 31],
             timers: [timer::Timer::new(timer::SLEEP_HZ), timer::Timer::new(timer::TIMER_HZ)],
             next_event: u64::MAX,
@@ -161,6 +164,9 @@ impl Soc {
         self.dsp.log = old.dsp.log;
         self.mmc.verbose = old.mmc.verbose;
         self.mmc.insert(old.mmc.card);
+        self.simif.verbose = old.simif.verbose;
+        self.simif.commands = old.simif.commands;
+        self.simif.sim = old.simif.sim;
         if keep_ram {
             self.iram = old.iram;
             self.sdram = if old.parked_sdram.is_empty() { old.sdram } else { old.parked_sdram };
@@ -211,6 +217,16 @@ impl Soc {
         if self.mmc.due().is_some_and(|due| self.cycles >= due) {
             self.mmc.run(self.cycles);
             self.card_changed();
+        }
+        if self.simif.due().is_some_and(|due| self.cycles >= due) {
+            let moved = self.simif.run(self.cycles);
+            if moved.any {
+                self.cbus.sim_byte(self.cycles);
+            }
+            if moved.sent {
+                self.intc.raise(simif::SENT);
+            }
+            self.intc.set_level(simif::RECEIVED, self.simif.interrupt());
         }
         self.schedule();
     }
@@ -354,6 +370,7 @@ impl Soc {
             .chain(self.cbus.due())
             .chain(self.lcd.due)
             .chain(self.mmc.due())
+            .chain(self.simif.due())
             .min()
             .unwrap();
     }
@@ -369,6 +386,11 @@ impl Soc {
                     self.intc.set_level(mmc::SOURCE, self.mmc.interrupt());
                     self.schedule();
                 }
+                v
+            }
+            0x2003_6000..=0x2003_603f => {
+                let v = self.simif.read(pa - simif::BASE);
+                self.intc.set_level(simif::RECEIVED, self.simif.interrupt());
                 v
             }
             0x2003_6700..=0x2003_673f => self.otg.read(pa - 0x2003_6700),
@@ -401,6 +423,15 @@ impl Soc {
             0x2003_2700..=0x2003_277f => {
                 let done = self.mmc.write(pa - mmc::BASE, v, self.cycles);
                 self.card_changed();
+                done
+            }
+            0x2003_6000..=0x2003_603f => {
+                let done = self.simif.write(pa - simif::BASE, v, self.cycles);
+                if simif::SimIf::withdraws_sent(pa - simif::BASE, v) {
+                    self.intc.withdraw(simif::SENT);
+                }
+                self.intc.set_level(simif::RECEIVED, self.simif.interrupt());
+                self.schedule();
                 done
             }
             0x2003_6700..=0x2003_673f => self.otg.write(pa - 0x2003_6700, v),
@@ -480,6 +511,7 @@ impl Soc {
             0x2010_0000..=0x201f_ffff => self.trace.write(pa & 0xf_ffff, v, size),
             0x2003_0700..=0x2003_07ff => {
                 self.cbus.write(pa & 0xff, v, self.cycles);
+                self.simif.power(self.cbus.sim_powered(), self.cycles);
                 self.wires();
                 self.schedule();
             }
@@ -561,6 +593,6 @@ impl Bus for Soc {
 }
 
 crate::state::state!(Soc {
-    nor, sdram, iram, trace, cbus, intc, gpio, lcd, dma, dsp, i2c, ring, otg, mmc, semaphores, timers, next_event,
+    nor, sdram, iram, trace, cbus, intc, gpio, lcd, dma, dsp, i2c, ring, otg, mmc, simif, semaphores, timers, next_event,
     parked_sdram, registers, pc, cycles, resetting
 } skip { unmodelled, verbose });

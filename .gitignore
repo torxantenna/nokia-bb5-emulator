@@ -15,3 +15,5 @@ node_modules/
 *.phone
 *.card
 *.img
+*.sim
+*.vcf

@@ -6,6 +6,7 @@ pub mod cpu;
 pub mod frontend;
 pub mod hle;
 pub mod machine;
+pub mod sim;
 pub mod soc;
 pub mod state;
 

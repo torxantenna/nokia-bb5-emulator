@@ -1,6 +1,7 @@
 //! Headless runner: boots the firmware, prints its trace output and reports what is unmodelled.
 
 use bb5_core::controls::Key;
+use bb5_core::sim::Sim;
 use bb5_core::soc::lcd::Panel;
 use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
@@ -11,6 +12,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: bb5 info ZIP
        bb5 --keys
        bb5 card new FILE [MEGABYTES] | list FILE | add FILE FROM [TO] | get FILE FROM [TO] | remove FILE NAME
+       bb5 sim new FILE
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
@@ -18,11 +20,13 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
                    [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
+                   [--sim FILE] [--no-sim] [--sim-log]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
+A phone started here has a new SIM, forgotten afterwards; --sim uses and updates one in a file, --no-sim leaves the slot empty.
 --save writes the whole phone at the end of the run and --load continues from it; --count still counts
 from the start of the phone, not of the run. --shots writes the main display at a given time.
 --profile samples the call chain every millisecond, from --after on, and counts the functions in it.
@@ -71,6 +75,21 @@ fn card(args: &[String]) -> Result<(), String> {
         _ => return Err(USAGE.into()),
     }
     bb5_card::store(image, &mut card)
+}
+
+/// The commands on SIM cards.
+fn sim(args: &[String]) -> Result<(), String> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["new", path] if Path::new(path).exists() => Err(format!("{path} exists already")),
+        ["new", path] => std::fs::write(path, Sim::new().to_bytes()).map_err(|e| format!("{path}: {e}")),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn open_sim(path: &str) -> Result<Sim, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    Sim::from_bytes(&bytes).map_err(|_| format!("{path} is not a SIM made by this emulator, or is damaged"))
 }
 
 fn main() -> ExitCode {
@@ -134,6 +153,9 @@ fn run() -> Result<(), String> {
     if args.next_if(|a| a == "card").is_some() {
         return card(&args.collect::<Vec<_>>());
     }
+    if args.next_if(|a| a == "sim").is_some() {
+        return sim(&args.collect::<Vec<_>>());
+    }
     if args.peek().is_some_and(|a| a == "--keys") {
         for control in bb5_core::controls::CONTROLS {
             println!("{}", control.name);
@@ -167,7 +189,7 @@ fn run() -> Result<(), String> {
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     let (mut sound, mut load, mut save, mut card) = (None, None, None, None);
     let mut heard = Vec::new();
-    let mut card_log = false;
+    let (mut card_log, mut sim_log, mut no_sim, mut sim) = (false, false, false, None);
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -237,6 +259,9 @@ fn run() -> Result<(), String> {
             "--profile" => profile = Some(Default::default()),
             "--card-log" => card_log = true,
             "--card" => card = Some(value()?),
+            "--sim" => sim = Some(value()?),
+            "--no-sim" => no_sim = true,
+            "--sim-log" => sim_log = true,
             "--sound" => sound = Some(value()?),
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
             "--screens" => screens = Some(value()?),
@@ -253,21 +278,29 @@ fn run() -> Result<(), String> {
         m.soc.nor.bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     }
     inputs.push((power, Input::Power(false)));
-    let mut saved_card = None;
+    let mut saved_cards = None;
     if let Some(path) = load {
         let then = m.load(&std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
         inputs.retain(|i| i.0 >= m.soc.cycles);
-        saved_card = Some(then);
+        saved_cards = Some(then);
     }
     if let Some(path) = &card {
         m.soc.attach_card(bb5_card::open(path.as_ref())?);
     }
-    if saved_card.is_some_and(|then| then != m.card()) {
-        eprintln!("bb5: the memory card is not as it was when the phone was saved, which the phone does not know");
+    m.soc.simif.sim = match &sim {
+        _ if no_sim => None,
+        Some(path) => Some(open_sim(path)?),
+        // A phone saved without a SIM goes on without one.
+        None if saved_cards.is_some_and(|then| then[1] == 0) => None,
+        None => Some(Sim::new()),
+    };
+    if saved_cards.is_some_and(|then| then != m.cards()) {
+        eprintln!("bb5: the memory card or the SIM is not as it was when the phone was saved, which the phone does not know");
     }
     m.soc.trace.echo = !quiet;
     m.soc.verbose = io && after <= m.soc.cycles;
     m.soc.mmc.verbose = io || card_log;
+    m.soc.simif.verbose = io || sim_log;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));
@@ -343,6 +376,9 @@ fn run() -> Result<(), String> {
     }
     if let (Some(path), Some(card)) = (&card, m.soc.mmc.card.as_mut().or(pulled.as_mut())) {
         bb5_card::store(path.as_ref(), card)?;
+    }
+    if let (Some(path), Some(sim)) = (&sim, &m.soc.simif.sim) {
+        std::fs::write(path, sim.to_bytes()).map_err(|e| format!("{path}: {e}"))?;
     }
     if let Some(path) = save {
         std::fs::write(&path, m.save()).map_err(|e| format!("{path}: {e}"))?;
