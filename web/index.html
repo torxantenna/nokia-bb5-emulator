@@ -26,6 +26,13 @@
       <button id="mute"></button>
       <button id="erase">Erase phone</button>
     </div>
+    <div id="battery" hidden>
+      <h2>Battery</h2>
+      <p id="battery-state"></p>
+      <input id="battery-level" type="range" min="0" max="100" aria-label="Battery level in percent">
+      <div class="buttons"><button id="charger"></button></div>
+      <p class="small">The phone measures its battery about once a minute, so its own display follows a little later. A full charge takes about two and a half hours. At about 3 % the phone switches itself off. It charges only while it is on, so raise the level here before you switch it on again.</p>
+    </div>
     <div id="sim" hidden>
       <h2>SIM card</h2>
       <p id="sim-state"></p>

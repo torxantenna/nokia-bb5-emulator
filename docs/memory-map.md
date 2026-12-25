@@ -58,13 +58,30 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x1500000 | PPM, language pack |
 | 0x1be0000 | PM and user files, 0x2420000 bytes; the content image lies inside, at 0x1fc0000-0x2ae0000 |
 
+## AVILMA and the battery
+
+Register 0x16 bit 12 says that a charger is plugged in; a change raises interrupt 1. Measurements are 10 bits in
+register 8, channel in bits 10-13. One step is 1350/1023 mV before the firmware's own scaling:
+
+| Channel | Measures | Read by the firmware as |
+|---|---|---|
+| 1 | Battery type resistor | |
+| 2 | Battery temperature | A 4000 K thermistor: 280 is 29 °C, 340 is 23 °C, 512 is 9 °C. No charging outside -30 to 80 °C |
+| 3 | Charger voltage | 12.98 mV a step. Up to 4.6 V is too little; up to 5.25 V a regulated charger; to 9.55 V it tests for older kinds |
+| 8 | Battery voltage | 2581 mV and 2.1357 mV for each mV measured. No start below 3.4 V |
+
+Without a voltage calibration in permanent memory the firmware says "Charger not supported" to every charger.
+While it runs, its battery display follows the voltage and the counted current about once a minute.
+
 ## BETTY registers in use
 
 | Register | Use |
 |---|---|
 | 1, 3 | Interrupt status and mask: bit 7 current measured |
+| 4 | Strength of the charging current, 0-255 |
 | 5 | Brightness of the light behind the displays, bits 0-6 |
-| 8, 0xc | Current measurement: bit 6 starts it; its length |
+| 8 | Bit 0: charging on. Bit 6: measure the current, again and again until cleared. Bits 2 and 3 are cleared while the strength in register 4 counts |
+| 0xc, 0xd | Length of a current measurement; the result, signed, 0.2 mA a step out of the battery |
 | 9 | Lights: bit 7 keypad (inferred), bit 8 displays, bit 9 unknown |
 
 ## SIM card interface, 0x20036000

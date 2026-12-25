@@ -120,6 +120,7 @@ impl Machine {
     pub fn load_flash(&mut self, saved: &[u8]) -> Result<(), state::Error> {
         self.soc.nor.load(&mut &state::unpack_flash(saved)?[..])?;
         self.soc.nor.reset();
+        self.soc.nor.dirty.extend(crate::pm::calibrate(&mut self.soc.nor.bytes));
         Ok(())
     }
 

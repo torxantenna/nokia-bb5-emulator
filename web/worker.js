@@ -36,7 +36,7 @@ const remove = name => stored('readwrite', files => files.delete(name));
 let looks = -1;
 function pictures() {
   const now = wasm.looks();
-  if (now !== looks) postMessage({ type: 'looks', screen: now & 255, keypad: !!(now & 256), vibrating: !!(now & 512) });
+  if (now !== looks) postMessage({ type: 'looks', screen: now & 255, keypad: !!(now & 256), vibrating: !!(now & 512), charger: !!(now & 1024), battery: now >> 16 });
   looks = now;
   for (const display of [0, 1]) {
     const now = wasm.picture(display);
@@ -343,6 +343,8 @@ const actions = {
     }
     postMessage({ type: 'file', name: 'memory card.img', file: new Blob(pieces) });
   },
+  charger: ({ plugged }) => wasm.charger(plugged ? 1 : 0),
+  battery: ({ percent }) => wasm.battery(percent),
   'read-file'({ path }) {
     const bytes = new TextEncoder().encode(path);
     if (!wasm.card_read(pass(bytes), bytes.length)) throw Error(text());

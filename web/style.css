@@ -31,6 +31,7 @@ canvas { image-rendering: pixelated; filter: brightness(var(--light, 100%)); tra
 .open:focus-within, button:focus-visible { outline: 3px solid #6d7bd0; outline-offset: 2px; }
 .open input { position: absolute; width: 1px; opacity: 0; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#battery-level { width: 100%; height: 44px; margin: 0; accent-color: #6d7bd0; }
 dl { margin: 0; }
 dl div { display: grid; grid-template-columns: 8em 1fr; padding: 4px 0; border-top: 1px solid var(--line); }
 dd { margin: 0; color: var(--dim); }

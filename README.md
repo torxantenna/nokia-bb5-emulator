@@ -105,6 +105,13 @@ Chip?"; press OK. Like the real one, it locks its keys when left alone for a whi
 The screen's and keypad's lights go out after a while, as on the phone; the next key brings them back. When the phone
 vibrates it shakes on the screen, and a telephone with the browser version open vibrates too, where its browser allows that.
 
+## Battery and charger
+
+The battery lasts and charges about as long as a real one. To save waiting, set its level: with the slider in the
+browser, or Ctrl+up and Ctrl+down on the desktop. **Plug charger in** or Ctrl+P connects a charger. The phone's own battery
+display follows within a minute or two. When the battery is nearly empty the phone asks for its charger and then
+switches itself off. It charges only while it is on, so raise the level before you switch it on again.
+
 ## Speed
 
 The emulator counts 96 million instructions as one second of the phone's time. On the 4-core cloud machine it was

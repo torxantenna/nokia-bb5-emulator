@@ -47,7 +47,7 @@ and changes them. The SIM's PIN is 0000, and not asked for.
 
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
-      Ctrl+I SIM card out or in";
+      Ctrl+I SIM card out or in | Ctrl+P charger in or out | Ctrl+up, down: battery fuller, emptier";
 
 /// The firmware's key for a key on the keyboard.
 fn control(key: &Pressed) -> Option<&'static str> {
@@ -387,6 +387,17 @@ impl ApplicationHandler for App {
                         if let Some(phone) = &mut self.phone {
                             self.message = phone.move_sim();
                         }
+                    }
+                } else if self.ctrl && down && event.logical_key == Pressed::Character("p".into()) {
+                    if let (Some(phone), false) = (&mut self.phone, event.repeat) {
+                        let soc = &mut phone.machine.soc;
+                        soc.set_charger(!soc.cbus.charger());
+                    }
+                } else if let (true, true, Pressed::Named(way @ (NamedKey::ArrowUp | NamedKey::ArrowDown))) = (self.ctrl, down, &event.logical_key) {
+                    if let Some(phone) = &mut self.phone {
+                        let battery = &mut phone.machine.soc.cbus.battery;
+                        let left = battery.percent();
+                        battery.set_percent(if *way == NamedKey::ArrowUp { left + 5 } else { left.saturating_sub(5) });
                     }
                 } else if self.ctrl && down {
                     if matches!(&event.logical_key, Pressed::Character(c) if c.as_str() == "r") && !event.repeat {

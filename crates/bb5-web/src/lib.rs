@@ -226,12 +226,31 @@ pub extern "C" fn picture(display: usize) -> f64 {
     })
 }
 
-/// How bright to show the displays in percent, plus 256 with the keypad lit and 512 while vibrating.
+/// How bright to show the displays in percent, plus 256 with the keypad lit, 512 while vibrating and 1024
+/// with a charger plugged in, and from bit 16 what is left in the battery, in percent.
 #[no_mangle]
 pub extern "C" fn looks() -> u32 {
     with(|m| {
         let looks = m.machine.as_ref().map(Looks::of);
-        looks.map_or(100, |l| l.screen as u32 | (l.keypad as u32) << 8 | (l.vibrating as u32) << 9)
+        looks.map_or(100, |l| l.screen as u32 | (l.keypad as u32) << 8 | (l.vibrating as u32) << 9 | (l.charger as u32) << 10 | (l.battery as u32) << 16)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn charger(plugged: u32) {
+    with(|m| {
+        if let Some(machine) = &mut m.machine {
+            machine.soc.set_charger(plugged != 0);
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn battery(percent: u32) {
+    with(|m| {
+        if let Some(machine) = &mut m.machine {
+            machine.soc.cbus.battery.set_percent(percent);
+        }
     })
 }
 

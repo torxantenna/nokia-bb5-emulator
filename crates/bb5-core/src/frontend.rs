@@ -45,13 +45,17 @@ pub struct Looks {
     /// The keypad is lit.
     pub keypad: bool,
     pub vibrating: bool,
+    /// What is left in the battery, in percent.
+    pub battery: u8,
+    /// A charger is plugged in.
+    pub charger: bool,
 }
 
 impl Looks {
     pub fn of(m: &Machine) -> Looks {
         let cbus = &m.soc.cbus;
         let light = cbus.screen_light() as u32 * 45 / 127;
-        Looks { screen: 55 + light as u8, keypad: cbus.keypad_light(), vibrating: !cbus.off && m.soc.dsp.vibrating }
+        Looks { screen: 55 + light as u8, keypad: cbus.keypad_light(), vibrating: !cbus.off && m.soc.dsp.vibrating, battery: cbus.battery.percent() as u8, charger: cbus.charger() }
     }
 }
 
