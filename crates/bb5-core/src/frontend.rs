@@ -216,6 +216,17 @@ mod tests {
     }
 
     #[test]
+    fn times() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(1980, 1, 1), 3652);
+        assert_eq!(days_from_civil(2026, 12, 25), 20_812);
+        assert_eq!(parse_time("2026-12-25 14:30"), Some(20_812 * 86_400 + 14 * 3600 + 30 * 60));
+        assert_eq!(parse_time("2026-12-25"), Some(20_812 * 86_400));
+        assert_eq!(parse_time("2026-13-01 00:00"), None);
+        assert_eq!(parse_time("now"), None);
+    }
+
+    #[test]
     fn a_slow_host_drops_time_instead_of_piling_it_up() {
         // Erased flash decodes as an undefined instruction; only the pacing matters here.
         let mut m = Machine::new(vec![0; 1 << 20]);
@@ -232,4 +243,69 @@ mod tests {
         pace.run(&mut m, 10.0, now);
         assert!(m.soc.cycles - before <= 30 * SLICE);
     }
+}
+
+/// The computer's date and time, in seconds from 1970-01-01 in its local time zone; for `Machine::set_clock`.
+/// The browser has its own.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn local_time() -> i64 {
+    local::now()
+}
+
+#[cfg(unix)]
+mod local {
+    pub fn now() -> i64 {
+        // SAFETY: time and localtime_r only write to the values passed to them.
+        unsafe {
+            let now = libc::time(std::ptr::null_mut());
+            let mut tm: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&now, &mut tm).is_null() {
+                return now as i64;
+            }
+            now as i64 + tm.tm_gmtoff as i64
+        }
+    }
+}
+
+#[cfg(windows)]
+mod local {
+    pub fn now() -> i64 {
+        // SAFETY: GetLocalTime fills in the structure it is given.
+        let t = unsafe {
+            let mut t = std::mem::zeroed();
+            windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+            t
+        };
+        super::days_from_civil(t.wYear as i64, t.wMonth as i64, t.wDay as i64) * 86_400
+            + t.wHour as i64 * 3600
+            + t.wMinute as i64 * 60
+            + t.wSecond as i64
+    }
+}
+
+#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
+mod local {
+    pub fn now() -> i64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    }
+}
+
+/// Days from 1970-01-01 to a date of the Gregorian calendar.
+pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// "YYYY-MM-DD HH:MM", as seconds for `Machine::set_clock`.
+pub fn parse_time(text: &str) -> Option<i64> {
+    let (date, time) = text.trim().split_once([' ', 'T']).unwrap_or((text.trim(), "00:00"));
+    let d: Vec<i64> = date.split('-').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    let t: Vec<i64> = time.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    let ([year, month, day], [hour, minute]) = (d[..].try_into().ok()?, t[..].try_into().ok()?);
+    let valid = (1980..10_000).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day) && hour < 24 && minute < 60;
+    valid.then(|| days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60)
 }

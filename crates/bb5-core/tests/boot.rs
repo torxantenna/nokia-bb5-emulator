@@ -37,13 +37,17 @@ fn starts_with_a_sim_card() {
     let mut sim = Sim::new();
     sim.add_contact("Zoë", "5550100").unwrap();
     m.soc.simif.sim = Some(sim);
+    // 25 December 2026, 14:30, as a front end would give it.
+    let time = bb5_core::frontend::parse_time("2026-12-25 14:30").unwrap();
+    assert!(m.set_clock(time));
     switch_on(&mut m);
-    // Straight to the date and time, without a question. "Exit" leaves them as they are.
-    run_to(&mut m, 45.2);
-    let wizard = m.soc.lcd.panels[0].pixels.clone();
-    tap(&mut m, "right-soft");
-    run_to(&mut m, 55.0);
-    assert!(colors(&m) > 1000 && wizard != m.soc.lcd.panels[0].pixels, "{} colors", colors(&m));
+    // Neither a question nor the date and time: the idle screen, with its picture, comes by 36 s.
+    run_to(&mut m, 36.0);
+    assert!(colors(&m) > 1000, "{} colors", colors(&m));
+    // The phone kept the time: it has not written the default one in its place.
+    let flash = &m.soc.nor.bytes[0x01be_0000..0x01fc_0000];
+    let default = [&[0xff, 0x30, 8, 0, 0, 0, 0xff, 0xff, 12, 0, 0, 0, 28, 0, 0, 0][..], &[0; 8], &[2, 0, 0, 0]].concat();
+    assert!(!flash.windows(default.len()).any(|w| w == default), "the time was set back to the default");
     assert!(m.soc.simif.commands > 300, "{} commands to the card", m.soc.simif.commands);
     // It keeps what the phone knows of the network on the card, and the contacts are untouched.
     assert_eq!(m.soc.simif.sim.as_ref().unwrap().contacts().len(), 1);

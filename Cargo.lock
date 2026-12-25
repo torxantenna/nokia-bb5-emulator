@@ -149,6 +149,8 @@ name = "bb5-core"
 version = "0.1.0"
 dependencies = [
  "bb5-fw",
+ "libc",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

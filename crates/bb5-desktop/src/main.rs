@@ -16,7 +16,7 @@ mod sound {
 }
 
 use bb5_core::controls::{Key, CONTROLS};
-use bb5_core::frontend::{describe, restart_with, resume, switch_on, Pace, Slots};
+use bb5_core::frontend::{describe, local_time, restart_with, resume, switch_on, Pace, Slots};
 use bb5_core::sim::Sim;
 use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
@@ -139,6 +139,8 @@ impl Phone {
                 slots.sim = Some(Sim::new());
             }
             slots.fit(&mut machine);
+            // Has no effect on a phone that has stored anything.
+            machine.set_clock(local_time());
             switch_on(&mut machine);
         }
         let (card, sim) = (wishes.card.unwrap_or(own), wishes.sim.unwrap_or(own_sim));

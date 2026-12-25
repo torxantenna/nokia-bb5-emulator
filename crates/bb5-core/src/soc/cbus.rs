@@ -34,6 +34,8 @@ const WATCHDOG: usize = 0x17;
 /// Correction of the clock's speed; only kept.
 const CLOCK_TRIM: usize = 6;
 const CLOCK_SET: u16 = 1 << 15;
+/// What the firmware writes for no alarm: an impossible minute, and bit 6.
+const ALARM_OFF: u16 = 0x7d;
 const SECOND_IRQ: u16 = 1 << 2;
 const MINUTE_IRQ: u16 = 1 << 3;
 const DAY_IRQ: u16 = 1 << 4;
@@ -143,6 +145,14 @@ impl Cbus {
         new.run(now);
         new.chip[AVILMA][IRQ_STATUS] = 0;
         new
+    }
+
+    /// The clock's registers as the firmware leaves them, with no alarm set; a phone finds them so
+    /// when its clock has kept running. The clock shows `second` of the day; the date is in the PM.
+    pub fn keep_clock(&mut self, second: u32) {
+        self.clock = second % 86_400;
+        self.chip[AVILMA][CLOCK_ALARM] = ALARM_OFF;
+        self.chip[AVILMA][CLOCK_TRIM] = 0;
     }
 
     pub fn raise(&mut self, chip: usize, bit: usize) {

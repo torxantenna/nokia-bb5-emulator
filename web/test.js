@@ -52,7 +52,7 @@ const pixels = page => page.evaluate(() => {
   // The native run writes its card back, so it gets a copy.
   fs.copyFileSync(card, `${card}.native`);
   const native = execFileSync(bb5,
-    ['run', zip, '--quiet', '--card', `${card}.native`, '--sim', sim, '--count', String(CYCLES), '--screens', path.join(out, 'native')],
+    ['run', zip, '--quiet', '--clock', '2026-12-25 14:30', '--card', `${card}.native`, '--sim', sim, '--count', String(CYCLES), '--screens', path.join(out, 'native')],
     { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
   const instructions = +native.match(/after (\d+) instructions/)[1];
   const expected = fs.readFileSync(path.join(out, 'native-main.ppm')).subarray(-240 * 320 * 3);
@@ -63,7 +63,7 @@ const pixels = page => page.evaluate(() => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 860 }, deviceScaleFactor: 2 });
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/?clock=2026-12-25T14:30`);
     await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Open a zip'));
     await page.screenshot({ path: path.join(out, 'empty.png') });
     await page.setInputFiles('#file', zip);
@@ -97,7 +97,7 @@ const pixels = page => page.evaluate(() => {
     const LATER = CYCLES + 5 * 96e6;
     const again = await exact(LATER);
     check(again.cycles === LATER && again.instructions > instructions, 'a saved phone continues after a reload');
-    // With its SIM card, the phone asks for the date and time; "Next" goes to the next field.
+    // The phone has its date and time, so it is at the idle screen, where OK opens the menu.
     const question = hash(Buffer.from(await pixels(page)));
     await page.keyboard.down('Enter');
     await exact(LATER + 96e6 * 0.1);
