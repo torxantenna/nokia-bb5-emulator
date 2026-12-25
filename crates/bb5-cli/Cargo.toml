@@ -8,6 +8,7 @@ publish.workspace = true
 bb5-fw.workspace = true
 bb5-core.workspace = true
 bb5-card.workspace = true
+bb5-photo.workspace = true
 
 [[bin]]
 name = "bb5"

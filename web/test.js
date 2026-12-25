@@ -58,7 +58,7 @@ const pixels = page => page.evaluate(() => {
   const expected = fs.readFileSync(path.join(out, 'native-main.ppm')).subarray(-240 * 320 * 3);
 
   await new Promise(done => server.listen(0, '127.0.0.1', done));
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1000, height: 860 }, deviceScaleFactor: 2 });
     const errors = [];
@@ -116,11 +116,46 @@ const pixels = page => page.evaluate(() => {
     check((await lit()).startsWith('100%'), 'and the phone lights up for its charger');
     await page.locator('#battery').screenshot({ path: path.join(out, 'battery.png') });
     await page.click('#charger');
+    // The camera, first with a picture in front of it: red above, blue below.
+    let at = LATER + 96e6 * 33;
+    const tap = async (key, seconds = 1.3) => {
+      await page.keyboard.down(key);
+      await exact(at + 96e5);
+      await page.keyboard.up(key);
+      await exact(at += 96e6 * seconds);
+    };
+    const flag = path.join(out, 'flag.png');
+    fs.writeFileSync(flag, Buffer.from(await page.evaluate(() => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 300, height: 300 });
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#f00';
+      context.fillRect(0, 0, 300, 150);
+      context.fillStyle = '#00f';
+      context.fillRect(0, 150, 300, 150);
+      return canvas.toDataURL().split(',')[1];
+    }), 'base64'));
+    await page.setInputFiles('#camera-picture', flag);
+    await page.waitForFunction(() => document.getElementById('camera-state').textContent.includes('flag.png'));
+    await tap('Escape', 5);
+    for (const key of ['Enter', 'ArrowDown', 'ArrowLeft', 'Enter', 'ArrowDown', 'ArrowDown', 'Enter']) await tap(key);
+    await tap('Enter', 4);
+    const colour = async y => [...(await pixels(page)).slice((y * 240 + 120) * 3, (y * 240 + 121) * 3)].map(v => v >> 7).join('');
+    check(await colour(100) === '100' && await colour(230) === '001', 'the camera sees a picture given to the page');
+    await page.screenshot({ path: path.join(out, 'camera.png') });
+    const seen = hash(Buffer.from(await pixels(page)));
+    await page.click('#webcam');
+    await page.waitForFunction(() => document.getElementById('camera-state').textContent.includes('webcam'));
+    await page.evaluate(() => send('resume'));
+    await page.waitForTimeout(4000);
+    check(hash(Buffer.from(await pixels(page))) !== seen, 'and a webcam');
+    await page.screenshot({ path: path.join(out, 'webcam.png') });
+    await page.click('#landscape');
+    check(await page.isVisible('#webcam'), 'which can be turned off again');
     // The Restart button keeps the flash and starts at the beginning.
     await page.click('#restart');
     await status('The phone is on');
     const idle = hash(Buffer.from(await pixels(page)));
-    await exact(LATER + 96e6 * 25);
+    await exact(at + 96e6 * 40);
     check(hash(Buffer.from(await pixels(page))) !== idle, 'the phone restarts');
     await page.screenshot({ path: path.join(out, 'restarted.png') });
     // Files from the computer, and back.

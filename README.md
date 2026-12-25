@@ -5,9 +5,9 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
-card with contacts, messages and PIN, and saving the phone.
+card with contacts, messages and PIN, the camera, and saving the phone.
 
-**Does not:** network and calls, microphone, Bluetooth, USB, camera. The DSP, the radio and the boot
+**Does not:** network and calls, microphone, Bluetooth, USB, video recording. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -112,6 +112,18 @@ browser, or Ctrl+up and Ctrl+down on the desktop. **Plug charger in** or Ctrl+P 
 display follows within a minute or two. When the battery is nearly empty the phone asks for its charger and then
 switches itself off. It charges only while it is on, so raise the level before you switch it on again.
 
+## Camera
+
+On the phone it is under Menu, My Stuff, Multimedia, Camera. It sees a drawn landscape until you show it something else:
+
+- In the browser, **Show a picture** or **Use webcam**. The webcam's pictures stay in the page and are used only while
+  the phone looks. Browsers offer a webcam only to pages opened from `localhost` or over HTTPS.
+- On the desktop, press Ctrl+K and drop a JPEG or PNG file on the window, or start with `--camera FILE`. Ctrl+K again
+  brings the landscape back. The desktop version cannot use a webcam.
+
+The up and down keys zoom, except at the largest picture size. **Do not record video:** the phone never finishes the
+recording, and only a restart gets it out.
+
 ## Speed
 
 The emulator counts 96 million instructions as one second of the phone's time. On the 4-core cloud machine it was
@@ -134,7 +146,8 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 |---|---|
 | `crates/bb5-fw` | Firmware files, flash image |
 | `crates/bb5-card` | Files on the memory card |
-| `crates/bb5-core` | CPU, devices, SIM card, DSP stand-in, keys, saved state |
+| `crates/bb5-photo` | Reads pictures for the camera |
+| `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [feature ideas](docs/ROADMAP.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
 | `tools/midlet` | A Java test program for the phone |

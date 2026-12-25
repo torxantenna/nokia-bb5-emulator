@@ -6,12 +6,13 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Camera | A webcam or a picture as the phone's camera | Medium to large. Little is known about the hardware |
 | Pretend network | Signal bars and an operator name, then texts and calls between the emulator and the computer | Very large. It needs a stand-in for the whole radio side. The SIM card it depends on is done |
 
 ## Later
 
-Bluetooth and USB: a lot of work for little to see on screen.
+- Recording video. The phone leaves the compression to its DSP, see [MISSING.md](MISSING.md).
+- A webcam on the desktop. It needs a library for each system.
+- Bluetooth and USB: a lot of work for little to see on screen.
 
 ## What would help
 
@@ -27,3 +28,4 @@ Bluetooth and USB: a lot of work for little to see on screen.
   firmware still need certificates that we lack
 - Lights and vibration: the screen dims, the keypad glows and the phone shakes
 - Battery and charger: set the level, plug the charger in, and the phone charges, warns and switches itself off
+- Camera: photos and zoom, of a drawn landscape, a picture of yours or, in the browser, your webcam

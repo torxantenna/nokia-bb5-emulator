@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bb5-fw", "crates/bb5-core", "crates/bb5-card", "crates/bb5-cli", "crates/bb5-web", "crates/bb5-desktop"]
+members = ["crates/bb5-fw", "crates/bb5-core", "crates/bb5-card", "crates/bb5-photo", "crates/bb5-cli", "crates/bb5-web", "crates/bb5-desktop"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 bb5-fw = { path = "crates/bb5-fw" }
 bb5-core = { path = "crates/bb5-core" }
 bb5-card = { path = "crates/bb5-card" }
+bb5-photo = { path = "crates/bb5-photo" }
 
 [profile.release]
 debug = 1

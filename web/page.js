@@ -45,14 +45,15 @@ const handle = {
   },
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
-    $('tools').hidden = $('battery').hidden = $('card').hidden = $('sim').hidden = false;
+    $('tools').hidden = $('battery').hidden = $('camera').hidden = $('card').hidden = $('sim').hidden = false;
     say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; it is ready in about 45 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
     const { width, height } = screens[display].canvas;
     screens[display].putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0);
   },
-  looks({ screen, keypad, vibrating, charger, battery }) {
+  looks({ screen, keypad, vibrating, charger, battery, camera }) {
+    looking = camera;
     $('battery-state').textContent = `${battery} %${charger ? ', charger plugged in' : ''}`;
     if (!sliding) $('battery-level').value = battery;
     $('charger').textContent = charger ? 'Unplug charger' : 'Plug charger in';
@@ -124,6 +125,7 @@ const handle = {
       return row;
     }));
   },
+  viewed: () => { arrived = true; },
   'contact-added': () => $('contact').reset(),
   file({ name, file }) {
     const link = document.createElement('a');
@@ -158,6 +160,61 @@ $('add-files').onchange = async ({ target }) => {
     send('add-files', { files }, files.map(file => file.bytes));
   } catch (error) {
     say(`The files could not be read: ${error.message}`);
+  }
+};
+// What the phone's camera sees. The view is as high and wide as the sensor, or in the same shape.
+let webcam = null, looking = false, arrived = true;
+function show(source, wide, high, width) {
+  const height = width * 5 / 4, scale = Math.max(width / wide, height / high);
+  const canvas = Object.assign(document.createElement('canvas'), { width, height });
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+  context.drawImage(source, (width - wide * scale) / 2, (height - high * scale) / 2, wide * scale, high * scale);
+  const pixels = context.getImageData(0, 0, width, height).data.buffer;
+  arrived = false;
+  send('view', { width, height, pixels }, [pixels]);
+}
+function seeing(message, landscape = false) {
+  webcam?.getTracks().forEach(track => track.stop());
+  webcam = null;
+  $('webcam').hidden = false;
+  $('landscape').hidden = landscape;
+  $('camera-state').textContent = message;
+}
+$('camera-picture').onchange = async ({ target }) => {
+  const [file] = target.files;
+  target.value = '';
+  if (!file) return;
+  try {
+    const picture = await createImageBitmap(file);
+    seeing(`The phone's camera sees ${file.name}.`);
+    show(picture, picture.width, picture.height, 1024);
+  } catch {
+    say(`${file.name} is not a picture this browser can show.`);
+  }
+};
+$('landscape').onclick = () => {
+  seeing('The phone\'s camera sees a drawn landscape.', true);
+  send('view');
+};
+$('webcam').onclick = async () => {
+  try {
+    if (!navigator.mediaDevices) throw Error('the browser allows it only for pages from this computer or over HTTPS');
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 960 } } });
+    seeing('The phone\'s camera sees what your webcam sees.');
+    webcam = stream;
+    $('webcam').hidden = true;
+    const video = Object.assign(document.createElement('video'), { srcObject: stream, muted: true, playsInline: true });
+    stream.getVideoTracks()[0].onended = () => webcam === stream && $('landscape').click();
+    await video.play();
+    const timer = setInterval(() => {
+      if (webcam !== stream) return clearInterval(timer);
+      // Pictures are fetched only while the phone looks.
+      if (looking && arrived && video.videoWidth) show(video, video.videoWidth, video.videoHeight, 768);
+    }, 66);
+  } catch (error) {
+    say(`No webcam: ${error.message}.`);
   }
 };
 $('contact').onsubmit = event => {

@@ -8,11 +8,12 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x08000000 | On-chip RAM. DSP mailboxes: to the DSP at +0x3800, from it at +0x3c00; shared value table at +0 | Mailbox code, MDI crash dump text |
 | 0x10000000 | DDR, 32 MB, mode 0x101 (it does not answer in SDR mode 0x11) | NOLO's memory probing |
 | 0x14000000 | Seen by the firmware at virtual 0xffe00000 | Page tables |
+| 0x20020700 | Camera receiver (CCP2), below | Camera driver `f03af000`-`f03b5000` |
 | 0x20022200 | Display bus | Display driver |
 | 0x20030300 | Chip identity | NOLO |
 | 0x20030700 | CBUS to AVILMA (address 1) and BETTY (2) | NOLO; frame format as in Nokia's internet tablets |
 | 0x20031c00 | GenIO, three groups of 32 pins | Self-tests, keypad driver |
-| 0x20032200 | I2C, as in OMAP | Driver |
+| 0x20032200 | I2C, as in OMAP, interrupt 0x7b; the camera is at address 0x10 | Driver |
 | 0x20032700 | MMC/SD, as in OMAP1; data goes by DMA | Driver `f03e9e70`-`f03ea640` |
 | 0x20032d14 | Reset request: 2 or 4 | Reset function `f0118c2c` |
 | 0x20032d18 | DSP reset release, bit 0 | DSP start |
@@ -57,6 +58,35 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0x1380000 | DSP program |
 | 0x1500000 | PPM, language pack |
 | 0x1be0000 | PM and user files, 0x2420000 bytes; the content image lies inside, at 0x1fc0000-0x2ae0000 |
+
+## The camera
+
+GenIO pin 0x36 is its power; it forgets its registers without it. The processor has 16-bit register addresses, high byte first.
+
+| Register | Meaning |
+|---|---|
+| 0xbe07 | Revision in the upper half, 3 or 4 |
+| 0x0880, 0882, 0885, 0981, 0900 | Request to the sensor: 0 and 1 read one or two bytes, 3 and 4 write; number of the request; register; value; number of the answer |
+| 0x120c, 120f, 1212, 1214 | Sensor started, model, revision, maker |
+| 0x4700, 4780 | Viewfinder: command, state. 0x39 stop (state 0x11), 0x12 ready, 0x14 one picture, 0x15 stream |
+| 0x4884-488c | Its picture: width low, high, height low, high, format. 0x66 JPEG, 0x68 and 0x73 RGB565, 0x65 for video |
+| 0x4896, 4898-48a0 | 0x55 adds a second picture, set up like the first; the larger one goes first |
+| 0x3c15, 3c19 | Part of the sensor to use: width, height |
+| 0x8afb, 8aff, 8b12-8b16, 8b1b-8b20, 89f0, 89f2 | The same for photos. After a JPEG and its marker 0x0000ffbe comes a thumbnail of 160 x 120 |
+| 0x89e7, 89e6 | Zoom: 1 in, 2 out, 4 stop; a 1 to the second makes it so |
+| 0x8a02, 8a04 | Width and height that zoom has left |
+
+The receiver, interrupt 0x73:
+
+| Offset | Meaning |
+|---|---|
+| 0x18 | Bit 0: on |
+| 0x1c | Data, fetched by DMA. The firmware asks for one word more than a picture, so the transfer never completes |
+| 0x20 | Status, cleared by reading: bit 3 end of a picture; bits 11 and 12 must be set; 0x740 are errors |
+| 0x24, 0x28 | Interrupts not wanted; on |
+
+A picture lies on its side: the sensor's lines run down the phone, the first one at the right. In a word, the first pixel is the upper
+half, with its bytes swapped. In a JPEG, a byte that means nothing follows whatever looks like a CCP2 synchronisation code.
 
 ## AVILMA and the battery
 

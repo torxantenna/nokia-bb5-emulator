@@ -4,11 +4,14 @@
 //! docs/memory-map.md for the evidence behind each block.
 
 pub mod battery;
+pub mod camera;
 pub mod cbus;
+pub mod ccp;
 pub mod dma;
 pub mod dsp;
 pub mod gpio;
 pub mod i2c;
+pub mod jpeg;
 pub mod intc;
 pub mod lcd;
 pub mod nor;
@@ -16,6 +19,7 @@ pub mod timer;
 pub mod ring;
 pub mod otg;
 pub mod mmc;
+pub mod scene;
 pub mod sd;
 pub mod simif;
 pub mod xti;
@@ -35,6 +39,8 @@ const I2C_SOURCE: usize = 0x7b;
 /// GenIO outputs wired to the displays (chip selects active low, shared reset active low).
 const LCD_SELECT: [usize; 2] = [26, 47];
 const LCD_RESET: usize = 55;
+/// GenIO output that switches the camera's supply on.
+const CAMERA_POWER: usize = 0x36;
 /// GenIO inputs from the displays' tearing signals.
 const LCD_TEARING: [usize; 2] = [25, 46];
 /// Assumed DMA pace, in cycles per byte.
@@ -64,6 +70,7 @@ pub struct Soc {
     pub dma: dma::Dma,
     pub dsp: dsp::Dsp,
     pub i2c: i2c::I2c,
+    pub ccp: ccp::Ccp,
     pub ring: ring::Ring,
     pub otg: otg::Otg,
     pub mmc: mmc::Mmc,
@@ -133,6 +140,7 @@ impl Soc {
             dma: Default::default(),
             dsp: Default::default(),
             i2c: Default::default(),
+            ccp: Default::default(),
             ring: Default::default(),
             otg: Default::default(),
             mmc: Default::default(),
@@ -159,6 +167,8 @@ impl Soc {
         self.nor.reset();
         self.cbus = old.cbus.restarted(old.cycles);
         self.gpio.set_inputs_of(&old.gpio);
+        self.i2c.camera.scene = old.i2c.camera.scene;
+        self.i2c.camera.verbose = old.i2c.camera.verbose;
         self.trace = old.trace;
         self.unmodelled = old.unmodelled;
         self.verbose = old.verbose;
@@ -219,6 +229,9 @@ impl Soc {
             self.mmc.run(self.cycles);
             self.card_changed();
         }
+        if self.i2c.camera.due.is_some_and(|due| self.cycles >= due) {
+            self.picture();
+        }
         if self.simif.due().is_some_and(|due| self.cycles >= due) {
             let moved = self.simif.run(self.cycles);
             if moved.any {
@@ -230,6 +243,33 @@ impl Soc {
             self.intc.set_level(simif::RECEIVED, self.simif.interrupt());
         }
         self.schedule();
+    }
+
+    /// What the camera sees from now on; the drawn landscape for none.
+    pub fn show_camera(&mut self, picture: Option<scene::Picture>) {
+        self.i2c.camera.scene.picture = picture;
+    }
+
+    /// Whether the phone looks at pictures from the camera.
+    pub fn camera_in_use(&self) -> bool {
+        self.i2c.camera.due.is_some() && self.ccp.on()
+    }
+
+    /// A picture from the camera is complete.
+    fn picture(&mut self) {
+        if self.ccp.on() {
+            if self.dma.wants_picture() {
+                let words = self.i2c.camera.frame();
+                if let Some((target, count)) = self.dma.take_picture(words.len() as u32, self.cycles) {
+                    for (i, word) in words[..count as usize].iter().enumerate() {
+                        self.write32(target + i as u32 * 4, *word);
+                    }
+                }
+            }
+            self.ccp.frame_ended();
+            self.intc.set_level(ccp::SOURCE, self.ccp.interrupt());
+        }
+        self.i2c.camera.next(self.cycles);
     }
 
     /// Let DMA and the card meet, and pass the controller's interrupt on.
@@ -378,6 +418,7 @@ impl Soc {
             .chain(self.lcd.due)
             .chain(self.mmc.due())
             .chain(self.simif.due())
+            .chain(self.i2c.camera.due)
             .min()
             .unwrap();
     }
@@ -402,7 +443,16 @@ impl Soc {
             }
             0x2003_6700..=0x2003_673f => self.otg.read(pa - 0x2003_6700),
             0x2004_2400..=0x2004_27ff => self.ring.read(pa - 0x2004_2400),
-            0x2003_2200..=0x2003_22ff => self.i2c.read(pa & 0xff),
+            0x2002_0700..=0x2002_073f => {
+                let v = self.ccp.read(pa - ccp::BASE);
+                self.intc.set_level(ccp::SOURCE, self.ccp.interrupt());
+                v
+            }
+            0x2003_2200..=0x2003_22ff => {
+                let v = self.i2c.read(pa & 0xff);
+                self.intc.set_level(I2C_SOURCE, self.i2c.interrupt());
+                v
+            }
             0x2004_0780..=0x2004_227f => self.dma.read(pa - 0x2004_0780),
             0x2004_0100..=0x2004_01ff => self.timers[(pa >> 7 & 1) as usize].read(pa & 0x7f, self.cycles),
             0x2004_0204..=0x2004_027f => Some(std::mem::take(&mut self.semaphores[(pa >> 2 & 31) as usize - 1]) as u32),
@@ -424,6 +474,7 @@ impl Soc {
                 if !self.gpio.driven(LCD_RESET) {
                     self.lcd.panels.iter_mut().for_each(|p| p.reset());
                 }
+                self.i2c.camera.power(self.gpio.driven(CAMERA_POWER));
                 self.wires();
                 done
             }
@@ -443,9 +494,15 @@ impl Soc {
             }
             0x2003_6700..=0x2003_673f => self.otg.write(pa - 0x2003_6700, v),
             0x2004_2400..=0x2004_27ff => self.ring.write(pa - 0x2004_2400, v),
+            0x2002_0700..=0x2002_073f => {
+                let done = self.ccp.write(pa - ccp::BASE, v);
+                self.intc.set_level(ccp::SOURCE, self.ccp.interrupt());
+                done
+            }
             0x2003_2200..=0x2003_22ff => {
-                let done = self.i2c.write(pa & 0xff, v);
+                let done = self.i2c.write(pa & 0xff, v, self.cycles);
                 self.intc.set_level(I2C_SOURCE, self.i2c.interrupt());
+                self.schedule();
                 done
             }
             0x2004_0780..=0x2004_227f => {
@@ -600,6 +657,6 @@ impl Bus for Soc {
 }
 
 crate::state::state!(Soc {
-    nor, sdram, iram, trace, cbus, intc, gpio, lcd, dma, dsp, i2c, ring, otg, mmc, simif, semaphores, timers, next_event,
+    nor, sdram, iram, trace, cbus, intc, gpio, lcd, dma, dsp, i2c, ccp, ring, otg, mmc, simif, semaphores, timers, next_event,
     parked_sdram, registers, pc, cycles, resetting
 } skip { unmodelled, verbose });

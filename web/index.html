@@ -33,6 +33,16 @@
       <div class="buttons"><button id="charger"></button></div>
       <p class="small">The phone measures its battery about once a minute, so its own display follows a little later. A full charge takes about two and a half hours. At about 3 % the phone switches itself off. It charges only while it is on, so raise the level here before you switch it on again.</p>
     </div>
+    <div id="camera" hidden>
+      <h2>Camera</h2>
+      <p id="camera-state">The phone's camera sees a drawn landscape.</p>
+      <div class="buttons">
+        <label class="open">Show a picture<input id="camera-picture" type="file" accept="image/*"></label>
+        <button id="webcam">Use webcam</button>
+        <button id="landscape" hidden>Show the landscape</button>
+      </div>
+      <p class="small">On the phone: Menu, My Stuff, Multimedia, Camera. Pictures stay in this browser. The browser asks before it lets this page use your webcam. The phone can take photos; it cannot finish a video recording.</p>
+    </div>
     <div id="sim" hidden>
       <h2>SIM card</h2>
       <p id="sim-state"></p>
