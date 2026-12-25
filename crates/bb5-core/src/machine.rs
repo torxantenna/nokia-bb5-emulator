@@ -28,6 +28,8 @@ pub struct Machine {
     pub breakpoints: Vec<u32>,
     /// Functions whose calls and results go to standard error.
     pub calls: Vec<u32>,
+    /// Also log every call into this range of addresses.
+    pub call_range: Option<(u32, u32)>,
     /// Also show the memory their pointer arguments refer to.
     pub call_memory: bool,
     /// Physical RAM words whose changes go to standard error, with their last value.
@@ -55,6 +57,7 @@ impl Machine {
             hle: Hle::default(),
             breakpoints: Vec::new(),
             calls: Vec::new(),
+            call_range: None,
             call_memory: false,
             watches: Vec::new(),
             returns: Vec::new(),
@@ -197,8 +200,8 @@ impl Machine {
                     *last = v;
                 }
             }
-            if !self.calls.is_empty() {
-                self.log_call(next);
+            if !self.calls.is_empty() || self.call_range.is_some() {
+                self.log_call(at, next);
             }
             if !self.breakpoints.is_empty() && self.breakpoints.contains(&next) {
                 return Stop::Breakpoint(next);
@@ -207,14 +210,16 @@ impl Machine {
         Stop::Budget
     }
 
-    fn log_call(&mut self, next: u32) {
+    fn log_call(&mut self, at: u32, next: u32) {
         let r = self.cpu.r;
         let seconds = self.soc.cycles as f64 / crate::soc::timer::CPU_HZ as f64;
         if let Some(i) = self.returns.iter().position(|&(at, sp, _)| at == next && sp == r[13]) {
             let (_, _, function) = self.returns.remove(i);
             eprintln!("  {seconds:8.3} s {function:08x} returned {:x}", r[0]);
         }
-        if self.calls.contains(&next) {
+        // A call sets the link register to the instruction after it.
+        let called = |(low, high): (u32, u32)| (low..high).contains(&next) && [at + 2, at + 4].contains(&(r[14] & !1));
+        if self.calls.contains(&next) || self.call_range.is_some_and(called) {
             eprintln!("  {seconds:8.3} s {next:08x}({:x}, {:x}, {:x}, {:x}) from {:08x}", r[0], r[1], r[2], r[3], r[14] & !1);
             let arguments = if self.call_memory { [r[0], r[1], r[2], r[3]] } else { [0; 4] };
             for (i, at) in arguments.into_iter().enumerate() {

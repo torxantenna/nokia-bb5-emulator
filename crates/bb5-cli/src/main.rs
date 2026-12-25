@@ -16,7 +16,7 @@ const USAGE: &str = "usage: bb5 info ZIP
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
-                   [--calls ADDR,...] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
+                   [--calls ADDR,...] [--call-range LOW-HIGH] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
                    [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
@@ -31,7 +31,7 @@ A phone started here has a new SIM, forgotten afterwards; --sim uses and updates
 --save writes the whole phone at the end of the run and --load continues from it; --count still counts
 from the start of the phone, not of the run. --shots writes the main display at a given time.
 --profile samples the call chain every millisecond, from --after on, and counts the functions in it.
---calls logs calls to functions, from --after on; --call-memory adds what their arguments point to.";
+--calls logs calls to functions, from --after on, and --call-range all calls into a range; --call-memory adds what their arguments point to.";
 
 /// The commands on card images.
 fn card(args: &[String]) -> Result<(), String> {
@@ -217,6 +217,7 @@ fn run() -> Result<(), String> {
     let mut power = CPU_HZ;
     let mut after = 0;
     let (mut calls, mut call_memory, mut until) = (vec![], false, None);
+    let mut call_range = None;
     let (mut flash_in, mut flash_out, mut stuck, mut screens) = (None, None, None, None);
     let mut clock: Option<String> = None;
     let (mut sound, mut load, mut save, mut card) = (None, None, None, None);
@@ -236,6 +237,11 @@ fn run() -> Result<(), String> {
             }
             "--after" => after = cycles(&value()?)?,
             "--call-memory" => call_memory = true,
+            "--call-range" => {
+                let v = value()?;
+                let (low, high) = v.split_once('-').ok_or("--call-range LOW-HIGH")?;
+                call_range = Some((hex(low)?, hex(high)?));
+            }
             "--calls" => {
                 for a in value()?.split(',') {
                     calls.push(hex(a)?);
@@ -370,6 +376,7 @@ fn run() -> Result<(), String> {
                 Input::Key(key, down) => key.set(&mut m, down),
                 Input::Log(calls) => {
                     m.calls = calls;
+                    m.call_range = call_range;
                     m.soc.verbose = io;
                 }
                 Input::Shot(path) => write_ppm(&path, &m.soc.lcd.panels[0])?,

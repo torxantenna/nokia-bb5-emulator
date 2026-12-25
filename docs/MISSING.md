@@ -76,6 +76,28 @@ Reading, writing, renaming, deleting and formatting work with cards of up to 2 G
 | Timing | Transfers and writes take almost no time |
 | Protection (CPRM), passwords | Not modelled |
 
+## Java games and apps
+
+The phone's own Java runs: the engine (CLDC 1.1, MIDP 2.1) starts MIDlets, and the unsigned built-ins
+(Calculator, Converter, World clock) open and work. A new phone takes the computer's date and time, so the
+clock is right and no date screen appears (see [pm-fields.md](pm-fields.md)). Your own `.jar`/`.jad` apps
+install from the memory card and run in the untrusted domain, as on a real phone.
+
+The twelve preloaded Cingular apps — the games (Tetris, Midnight Pool 3D, BrainChallenge, FF Fugitive 3D,
+World Poker Tour) and the network apps (Billboard, MySpace, MobiTV, XM Radio, MusicID, My-Cast, Mobile IM) —
+cannot be launched. They are signed, and the phone refuses them with "Certificate not on phone or Smart Chip".
+
+| Missing | Effect | Why it cannot be stood in for |
+|---|---|---|
+| The Cingular root certificates ("Cingular Preferred Root CA", "Cingular Trusted Root CA"), which lived in the permanent memory we do not have | The preloaded games and operator apps will not start | Each app carries its own chain, leaf → intermediate ("Cingular Preferred/Trusted CA"). The phone verifies that much and then looks in its root store for the **root** above the intermediate, by name (`30cfcc3f…` = SHA-1 of the root's distinguished name). The dump's store holds only GTE, Entrust, Baltimore, RSA and Nokia; the Cingular roots are absent. Nothing can supply them soundly: verifying the intermediate's signature needs the root's public key, which is not in the dump, and the phone re-checks the signature against whatever anchor it is given, so a forged or substituted anchor only turns the refusal into "Invalid application". Injecting the intermediate as its own anchor does not help — the phone has already consumed it from the app's chain and requires the level above. The signing certificates had also all expired by 2017 (leaf) and 2023 (intermediate), so even with the root they would need the clock set back |
+
+Making the preloaded apps run would therefore mean overriding the phone's trust decision inside the emulator
+(reporting the root as present and skipping the signature check for the preloaded apps). That is a deliberate
+departure that belongs in `hle.rs`, gated to the firmware's own content area, and is not done here: there is
+no trusted app in this dump to copy the "operator-trusted" verdict from, so the override would be guesswork.
+A permanent-memory or certificate backup of an RM-289, with the Cingular roots, would remove the need for any
+of it. Your own apps do not depend on this.
+
 ## Not tested
 
 - Sound by ear. A song played by the phone was compared with another decoder's output, and key tones with the
