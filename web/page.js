@@ -73,10 +73,38 @@ const handle = {
     if (!strengthening) $('network-strength').value = strength;
     if (document.activeElement !== $('network-name')) $('network-name').value = name;
     $('ring').hidden = !(can & 8);
+    $('texts').hidden = !(can & 16);
     $('far-end').hidden = !(can & 7);
     $('answer').hidden = !(can & 1);
     $('busy').hidden = !(can & 2);
     $('hang-up').hidden = !(can & 4);
+  },
+  texts({ texts }) {
+    const list = $('conversation');
+    list.hidden = $('clear-texts').hidden = !texts.length;
+    list.replaceChildren(...texts.map(({ sent, who, time, fate, words }) => {
+      const row = document.createElement('li'), head = document.createElement('p'), body = document.createElement('p');
+      const other = document.createElement('button');
+      other.type = 'button';
+      other.textContent = who;
+      other.title = 'Write from this number';
+      other.onclick = () => {
+        $('text-from').value = who;
+        $('text-words').focus();
+      };
+      const when = new Date(time * 1000).toLocaleString([], { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' });
+      head.append(sent ? 'To ' : 'From ', other, ` ${when}${['. Waiting for the phone', '', '. Not delivered'][fate]}`);
+      body.textContent = words;
+      row.className = sent ? 'sent' : '';
+      row.append(head, body);
+      return row;
+    }));
+    list.scrollTop = list.scrollHeight;
+  },
+  texted({ problem }) {
+    $('text-problem').textContent = problem;
+    $('text-problem').hidden = !problem;
+    if (!problem) $('text-words').value = '';
   },
   state: ({ message }) => say(message || 'The phone is on.'),
   note: ({ message }) => say(message),
@@ -278,6 +306,11 @@ $('ring').onsubmit = event => {
   event.preventDefault();
   send('ring', { number: $('ring-number').value });
 };
+$('text').onsubmit = event => {
+  event.preventDefault();
+  send('text', { from: $('text-from').value, words: $('text-words').value });
+};
+$('clear-texts').onclick = () => send('clear-texts');
 $('answer').onclick = () => send('far-end', { what: 1 });
 $('busy').onclick = () => send('far-end', { what: 2 });
 $('hang-up').onclick = () => send('far-end', { what: 4 });
@@ -319,7 +352,7 @@ $('erase').onclick = () => {
 const named = ({ key }) => /^[0-9]$/.test(key) ? key : keyboard[key.length === 1 ? key.toLowerCase() : key];
 addEventListener('keydown', event => {
   const name = named(event);
-  if (!name || event.ctrlKey || event.metaKey || event.altKey || event.target.closest('section button, section input, summary')) return;
+  if (!name || event.ctrlKey || event.metaKey || event.altKey || event.target.closest('section button, section input, section textarea, #conversation, summary')) return;
   event.preventDefault();
   press(name, true);
 });

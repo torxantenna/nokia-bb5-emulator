@@ -46,9 +46,20 @@ dd { margin: 0; color: var(--dim); }
 #contacts li span + span { color: var(--dim); font-variant-numeric: tabular-nums; max-width: 9em; }
 #contacts button { border: 0; border-radius: 0; padding-inline: 4px; font-size: 14px; text-decoration: underline; }
 #contacts button:focus-visible { outline-offset: -3px; }
+h3 { font-size: 14px; margin: 16px 0 4px; }
+#conversation { max-height: 230px; overflow: auto; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--line); font-size: 14px; }
+#conversation:focus-visible { outline: 3px solid #6d7bd0; outline-offset: 2px; }
+#conversation li { padding: 6px 4px; }
+#conversation li + li { border-top: 1px solid var(--line); }
+#conversation .sent { padding-left: 24px; }
+#conversation p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#conversation p:first-child { color: var(--dim); }
+#conversation button { min-height: 0; padding: 4px 0; border: 0; font-size: 14px; text-decoration: underline; }
+#text-problem { margin: 8px 0 0; }
 .fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.fields input { flex: 1 1 120px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: inherit; }
-.fields input:focus-visible { outline: 3px solid #6d7bd0; outline-offset: 2px; }
+.fields input, .fields textarea { flex: 1 1 120px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: inherit; }
+.fields textarea { resize: vertical; }
+.fields input:focus-visible, .fields textarea:focus-visible { outline: 3px solid #6d7bd0; outline-offset: 2px; }
 details { margin-top: 28px; }
 summary { cursor: pointer; }
 pre { height: 220px; overflow: auto; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }

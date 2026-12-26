@@ -260,14 +260,15 @@ pub unsafe extern "C" fn show_camera(width: usize, height: usize, at: *mut u8) {
 }
 
 /// Put the network in the output, a line each: 1 if it is on, strength in percent, name, and what it is
-/// doing. Returns what the other end can do: 1 answer, 2 be busy, 4 hang up, 8 call the phone.
+/// doing. Returns what the other end can do: 1 answer, 2 be busy, 4 hang up, 8 call the phone,
+/// 16 text it.
 #[no_mangle]
 pub extern "C" fn network() -> u32 {
     with(|m| {
         let Some(machine) = &m.machine else { return 0 };
         let (settings, line) = (machine.soc.dsp.network.settings(), Line::of(machine));
         m.output = format!("{}\n{}\n{}\n{}", settings.on as u8, settings.strength, settings.name, line.text).into_bytes();
-        line.answer as u32 | (line.busy as u32) << 1 | (line.hang_up as u32) << 2 | (line.ring as u32) << 3
+        line.answer as u32 | (line.busy as u32) << 1 | (line.hang_up as u32) << 2 | (line.ring as u32) << 3 | (line.texts as u32) << 4
     })
 }
 
@@ -287,6 +288,56 @@ pub unsafe extern "C" fn network_set(on: u32, strength: u32, name: *mut u8, leng
 pub unsafe extern "C" fn ring(number: *mut u8, length: usize) {
     let number = String::from_utf8_lossy(&take(number, length)).into_owned();
     with(|m| m.network(|n, now| n.ring(&number, now)));
+}
+
+/// A number that changes with the conversation in texts.
+#[no_mangle]
+pub extern "C" fn texts_changed() -> u32 {
+    with(|m| m.machine.as_ref().map_or(0, |m| m.soc.dsp.network.news))
+}
+
+/// Put the conversation in the output. Every text ends with the byte 0x1e and has these parts, between
+/// bytes 0x1f: 1 if from the phone, the other end, when in seconds from 1970-01-01 in local time, 0 if
+/// it waits, 1 if it arrived, 2 if it did not, and the words. New ones from the phone get `time`.
+#[no_mangle]
+pub extern "C" fn texts(time: f64) {
+    with(|m| {
+        let Some(machine) = &mut m.machine else { return };
+        let network = &mut machine.soc.dsp.network;
+        network.set_time(time as i64);
+        let texts = network.texts().iter().map(|t| {
+            format!("{}\x1f{}\x1f{}\x1f{}\x1f{}\x1e", t.sent as u8, t.who, t.time, t.fate as u8, t.words)
+        });
+        m.output = texts.collect::<String>().into_bytes();
+    })
+}
+
+/// Send the phone a text from this number or name. Returns 1, or 0 with a message in the output.
+///
+/// # Safety
+/// See `take`; both are UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn text(from: *mut u8, from_length: usize, words: *mut u8, words_length: usize, time: f64) -> u32 {
+    let from = String::from_utf8_lossy(&take(from, from_length)).into_owned();
+    let words = String::from_utf8_lossy(&take(words, words_length)).into_owned();
+    with(|m| {
+        let mut done = Err("There is no phone.");
+        m.network(|n, _| {
+            done = n.text(&from, &words, time as i64);
+            Vec::new()
+        });
+        m.result(done.map(|_| Vec::new()).map_err(Into::into))
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn clear_texts() {
+    with(|m| {
+        m.network(|n, _| {
+            n.clear_texts();
+            Vec::new()
+        })
+    })
 }
 
 /// What the other end of a call does: 1 answers, 2 is busy, 4 hangs up.

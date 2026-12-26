@@ -79,12 +79,14 @@ pub struct Line {
     pub busy: bool,
     pub hang_up: bool,
     pub ring: bool,
+    /// Texts can be sent to the phone, if only to wait for it.
+    pub texts: bool,
 }
 
 impl Line {
     pub fn of(m: &Machine) -> Line {
         let network = &m.soc.dsp.network;
-        let none = |why: &str| Line { text: why.into(), ..Line::default() };
+        let none = |why: &str| Line { text: why.into(), texts: m.router.is_some(), ..Line::default() };
         if m.router.is_none() {
             return none("This firmware is not known well enough to give it a network.");
         }
@@ -114,6 +116,7 @@ impl Line {
             hang_up: stage != Stage::None,
             // Not before the phone has started so far as to know of calls.
             ring: stage == Stage::None && network.servers[0].is_some(),
+            texts: true,
         }
     }
 }

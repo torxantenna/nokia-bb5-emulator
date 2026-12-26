@@ -83,7 +83,7 @@ fn swapped(digits: &str) -> Vec<u8> {
 fn sender(from: &str) -> Result<Vec<u8>, &'static str> {
     let from = from.trim();
     if from.chars().any(char::is_alphabetic) {
-        let name: Vec<u8> = from.chars().map(septets).collect::<Option<Vec<_>>>().ok_or("A sender's name cannot have such characters.")?.concat();
+        let name: Vec<u8> = from.chars().map(septets).collect::<Option<Vec<_>>>().ok_or("A name to send from can have Latin letters, digits and common signs only.")?.concat();
         if name.len() > NAME {
             return Err("A sender's name has 11 characters at most.");
         }
@@ -125,7 +125,6 @@ fn stamp(time: i64) -> [u8; 7] {
 /// The messages that bring a text to a phone. `reference` tells the parts of long texts apart.
 pub fn deliver(from: &str, words: &str, time: i64, reference: u8) -> Result<Vec<Vec<u8>>, &'static str> {
     let from = sender(from)?;
-    let words = words.replace("\r\n", "\n");
     if words.is_empty() {
         return Err("The text is empty.");
     }
