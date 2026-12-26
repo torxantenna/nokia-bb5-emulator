@@ -53,13 +53,16 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 
 ## The pretend network
 
-`network.rs` answers in place of the firmware's own network and call servers. How it works and how we know is in
+`network.rs` answers in place of the firmware's own network and call servers, and for ordinary texts of its text server. How it works and how we know is in
 [network-study.md](network-study.md).
 
 | Missing or made up | Effect |
 |---|---|
 | Speech | Calls are silent. It goes through the DSP, whose part we have not studied |
-| Texts | None arrive. Sent ones wait in the outbox |
+| Delivery reports, picture messages, broadcasts | Texts are plain. Reports that the phone asks for never come; picture messages need internet |
+| A full message memory | The phone took almost 450 texts one after the other in a test. What it answers when no more fit was not seen, so we may count such a text as delivered |
+| Pace of texts | The phone loses parts of a text that arrive too fast, so each waits for the one before. After a start they wait until the idle screen, 20 s after the phone's messaging program asks for them. If the phone does not take a part within 30 s it is sent once more, then given up |
+| Time of a text | The computer's, without a time zone |
 | Internet (packet data) | The browser and the shops say that no packet data connection is available |
 | Name of a caller who is in the address book | While it rings the phone shows only the number. It does find the contact, and shows the name in the call log and for missed calls. We did not find out what it waits for |
 | Second call, conference | Refused. One call at a time |

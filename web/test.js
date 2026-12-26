@@ -126,10 +126,11 @@ const pixels = page => page.evaluate(() => {
     };
     // The network: a call in each direction, then no coverage, and a new name.
     const call = () => page.textContent('#network-state');
+    // The name stands below the clock, which goes on.
     const lines = async (from, to) => hash(Buffer.from((await pixels(page)).slice(from * 240 * 3, to * 240 * 3)));
     await tap('Escape', 5);
     check(await call() === 'No call.' && await page.isHidden('#hang-up'), 'the phone has a network');
-    const named = await lines(24, 44);
+    const named = await lines(30, 44);
     await page.fill('#ring-number', '+1 555 0100');
     await page.click('#ring button');
     await exact(at += 96e6 * 2);
@@ -172,19 +173,19 @@ const pixels = page => page.evaluate(() => {
     await page.locator('#network').screenshot({ path: path.join(out, 'texts.png') });
     await tap('Escape', 2);
     await tap('Escape', 5);
-    check(await lines(24, 44) === named, 'and goes back to its idle screen');
+    check(await lines(30, 44) === named, 'and goes back to its idle screen');
     await page.click('#network-on');
     await exact(at += 96e6 * 5);
-    check(await call() === 'No coverage.' && await page.isHidden('#network-name') && await lines(24, 44) !== named, 'the network can be switched off');
+    check(await call() === 'No coverage.' && await page.isHidden('#network-name') && await lines(30, 44) !== named, 'the network can be switched off');
     await page.click('#network-on');
     await exact(at += 96e6 * 5);
-    check(await lines(24, 44) === named, 'and on again');
+    check(await lines(30, 44) === named, 'and on again');
     await page.fill('#network-name', 'Test Net');
     await page.press('#network-name', 'Enter');
     await page.fill('#network-strength', '40');
     await page.evaluate(() => document.activeElement.blur());
     await exact(at += 96e6 * 8);
-    check(await lines(24, 44) !== named, 'and given another name');
+    check(await lines(30, 44) !== named, 'and given another name');
     await page.screenshot({ path: path.join(out, 'renamed.png') });
     const flag = path.join(out, 'flag.png');
     fs.writeFileSync(flag, Buffer.from(await page.evaluate(() => {
