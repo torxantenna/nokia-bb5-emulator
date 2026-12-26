@@ -182,7 +182,7 @@ impl Phone {
             switch_on(&mut machine);
         }
         if let Some(settings) = wishes.network {
-            machine.soc.with_network(|n, now| n.set(settings, now));
+            machine.soc.with_network(|n, _| n.set(settings));
         }
         let (card, sim) = (wishes.card.unwrap_or(own), wishes.sim.unwrap_or(own_sim));
         Ok((Phone { firmware: firmware.into(), card, sim, spare, machine, pace: Pace::default(), crashed: false }, note))
@@ -442,19 +442,18 @@ impl App {
         phone.machine.soc.with_network(|n, now| match key.as_str() {
             "n" => {
                 let settings = n.settings().clone();
-                n.set(Settings { on: !settings.on, ..settings }, now)
+                n.set(Settings { on: !settings.on, ..settings });
             }
             "l" if line.ring => n.ring(&caller, now),
-            "a" => n.answer(now),
+            "a" => n.answer(),
             "b" => n.busy(now),
             "h" => n.hang_up(now),
-            _ => Vec::new(),
+            _ => {}
         });
         self.message = match key.as_str() {
             "n" if phone.machine.soc.dsp.network.settings().on => "The phone has a network.".into(),
             "n" => "The phone has no network.".into(),
             "l" if !line.ring && line.hang_up => BUSY.into(),
-            "l" if !line.ring && line.text == "No call." => "The phone is still starting.".into(),
             "l" if !line.ring => line.text,
             _ => String::new(),
         };
@@ -469,10 +468,7 @@ impl App {
                 said.push(terminal::act(&line, None));
                 continue;
             };
-            phone.machine.soc.with_network(|n, _| {
-                said.push(terminal::act(&line, Some(n)));
-                Vec::new()
-            });
+            said.push(phone.machine.soc.with_network(|n, _| terminal::act(&line, Some(n))));
         }
         if let Some(phone) = &mut self.phone {
             let (news, to) = self.teller.tell(&mut phone.machine.soc.dsp.network);

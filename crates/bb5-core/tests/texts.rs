@@ -23,7 +23,6 @@ fn tap(m: &mut Machine, key: &str) {
 fn text(m: &mut Machine, from: &str, words: &str) {
     m.soc.with_network(|n, _| {
         n.text(from, words, frontend::parse_time("2026-12-25 14:30").unwrap()).unwrap();
-        Vec::new()
     });
 }
 
@@ -91,7 +90,7 @@ fn try_firmware(version: &str, without_coverage: bool) {
     // Without coverage a text waits in the phone, which tries again after a minute.
     text(&mut m, "Weather", "Dry");
     wait(&mut m, 40);
-    m.soc.with_network(|n, now| n.set(Settings { on: false, ..Default::default() }, now));
+    m.soc.with_network(|n, _| n.set(Settings { on: false, ..Default::default() }));
     text(&mut m, "5551234", "Later");
     assert_eq!(fates(&m)[2..], [Fate::Delivered, Fate::Waiting]);
     for key in ["end", "end", "select"] {
@@ -107,7 +106,7 @@ fn try_firmware(version: &str, without_coverage: bool) {
     }
     wait(&mut m, 40);
     assert_eq!(sent(&m).len(), 1);
-    m.soc.with_network(|n, now| n.set(Settings::default(), now));
+    m.soc.with_network(|n, _| n.set(Settings::default()));
     for _ in 0..70 {
         if sent(&m).len() == 1 {
             wait(&mut m, 10);

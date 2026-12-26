@@ -5,7 +5,7 @@
 //! messages through two rings of 16 cells. Field meanings come from the firmware's own MDI crash dump
 //! ("Cntrs: M2D W/R %d / %d, D2M W/R %d / %d") and its mailbox code.
 
-use crate::network::{self, Message, Network};
+use crate::network::Network;
 use crate::state::{read, Error, State};
 mod audio;
 mod radio;
@@ -92,7 +92,6 @@ pub struct Dsp {
     later: Vec<(u64, Vec<u8>)>,
     next_buffer: u32,
     audio: audio::Audio,
-    /// Answers for the mobile network, and sends across this link what it has to say.
     pub network: Network,
     radio: radio::Radio,
     /// The phone is shaking.
@@ -141,10 +140,8 @@ impl Dsp {
         self.link == Link::Up
     }
 
-    /// Send the phone what the network has to say.
-    pub fn tell(&mut self, messages: Vec<Message>, now: u64) {
-        messages.iter().for_each(|m| self.network.show(now, false, m));
-        self.later.extend(messages.into_iter().map(|m| (now, m)));
+    /// Something was done to the network.
+    pub fn stir(&mut self, now: u64) {
         self.wake(now);
     }
 
@@ -194,14 +191,10 @@ impl Dsp {
                     self.receive(cell, now, sdram);
                 }
                 let level = self.network.level();
-                if self.network.due().is_some_and(|due| due <= now) {
-                    let news = self.network.step(now);
-                    self.tell(news, now);
-                }
-                if let Some(gsm) = &mut self.network.gsm {
-                    let news = self.radio.step(gsm, level, now);
-                    self.later.extend(news.into_iter().map(|m| (now, m)));
-                }
+                self.network.gsm.step(now);
+                let news = self.radio.step(&mut self.network.gsm, level, now);
+                self.later.extend(news.into_iter().map(|m| (now, m)));
+                self.network.collect();
                 self.audio.record(now, sdram, self.pool.0);
                 let (ready, later) = std::mem::take(&mut self.later).into_iter().partition(|(at, _)| *at <= now);
                 self.later = later;
@@ -209,7 +202,7 @@ impl Dsp {
                     self.send(&bytes, now, sdram);
                 }
                 self.flush(iram);
-                if let Some(at) = self.later.iter().map(|(at, _)| *at).chain(self.network.due()).chain(self.radio.due()).min() {
+                if let Some(at) = self.later.iter().map(|(at, _)| *at).chain(self.network.gsm.due()).chain(self.radio.due()).min() {
                     self.wake(at);
                 }
             }
@@ -262,18 +255,12 @@ impl Dsp {
         if let Some(&[_, on, high, low]) = bytes.get(6..).and_then(|b| b.strip_prefix(&VIBRATE)) {
             self.vibrating = bytes[3] == AUDIO && on != 0 && i16::from_be_bytes([high, low]) > 0;
         }
-        let level = self.network.level();
-        if let Some(gsm) = self.network.gsm.as_mut().filter(|_| radio::Radio::takes(&bytes)) {
-            let answers = self.radio.receive(&bytes, gsm, level, now);
-            self.later.extend(answers);
-            self.wake(now + LATENCY);
-            return;
-        }
         match bytes[..] {
-            [_, _, _, network::CALLS | network::NETWORK | network::TEXTS, ..] => {
-                self.network.show(now, true, &bytes);
-                let answers = self.network.receive(&bytes, now);
-                self.tell(answers, now);
+            [_, _, _, radio::GSM | radio::WIDEBAND, ..] => {
+                let level = self.network.level();
+                let answers = self.radio.receive(&bytes, &mut self.network.gsm, level, now);
+                self.later.extend(answers);
+                self.wake(now + LATENCY);
             }
             [_, _, _, ALIVE, ..] => self.send(&[MEDIUM, MCU, DEVICE, ALIVE, 0, 4, 0, 0, 0, 0], now, sdram),
             [_, _, _, AUDIO, _, _, object, audio::ENGINE, ref request @ ..] => {
