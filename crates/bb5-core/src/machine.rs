@@ -1,5 +1,5 @@
 use crate::cpu::{Bus, Cpu, Exception};
-use crate::hle::{Hle, ROM_ENTRY};
+use crate::hle::{Hle, Router, ROM_ENTRY};
 use crate::soc::Soc;
 use crate::state::{self, State};
 
@@ -25,6 +25,8 @@ pub struct Machine {
     pub cpu: Cpu,
     pub soc: Soc,
     pub hle: Hle,
+    /// Where the mobile network joins in, if this firmware is known well enough.
+    pub router: Option<Router>,
     pub breakpoints: Vec<u32>,
     /// Functions whose calls and results go to standard error.
     pub calls: Vec<u32>,
@@ -53,6 +55,7 @@ impl Machine {
         cpu.pc = NOLO_ENTRY;
         Machine {
             cpu,
+            router: Router::find(&flash),
             soc: Soc::new(flash),
             hle: Hle::default(),
             breakpoints: Vec::new(),
@@ -141,6 +144,7 @@ impl Machine {
     /// Run for a span of virtual time; an instruction takes one cycle.
     pub fn run(&mut self, cycles: u64) -> Stop {
         let end = self.soc.cycles + cycles;
+        let router = Router::entry(&self.router);
         while self.soc.cycles < end {
             if self.soc.cycles >= self.soc.next_event {
                 if self.soc.cbus.off {
@@ -170,6 +174,9 @@ impl Machine {
             let in_rom = at == ROM_ENTRY || at >= 0xffff_0000 && !self.cpu.mmu.enabled();
             if in_rom && !self.hle.rom_call(&mut self.cpu, &mut self.soc) {
                 return Stop::UnknownRom(at);
+            }
+            if self.cpu.pc == router {
+                self.hle.route(self.router.unwrap(), &mut self.cpu, &mut self.soc);
             }
             let at = self.cpu.pc;
             self.soc.pc = at;

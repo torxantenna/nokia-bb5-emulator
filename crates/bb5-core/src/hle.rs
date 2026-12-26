@@ -2,6 +2,7 @@
 //! firmware's own logic. Each use is counted so reports can show what was faked.
 
 use crate::cpu::{Bus, Cpu};
+use crate::network;
 use crate::soc::Soc;
 
 /// The boot ROM's one known entry. NOLO uses it to verify images; MCUSW, with the MMU on, uses it
@@ -24,6 +25,50 @@ const SEAL: u32 = 0x20;
 const SEAL_KEY: (u64, u64) = (0x656d_756c_6174_6f72, 0x6e6f_7420_7365_6372);
 const SUCCESS: u32 = 1;
 const FAILURE: u32 = 0;
+
+/// The firmware's functions that pass Phonet messages from one of its parts to another.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Router {
+    /// Sends the message at r0 to its receiver. Every message comes through here.
+    send: u32,
+    /// Sends the message at r0 to all who asked for such announcements, except object r1.
+    publish: u32,
+}
+
+/// The beginnings of these functions, as Thumb code; `None` where versions of the firmware differ.
+const SEND: [Option<u16>; 26] = {
+    const fn s(v: u16) -> Option<u16> { Some(v) }
+    [s(0xb5f8), s(0x0004), None, None, s(0x0a01), s(0x0200), s(0x4301), s(0x9100), None, s(0x2002), None, s(0x466a), None, None,
+     s(0x7860), None, s(0x7832), s(0x0881), s(0x0089), s(0x4291), None, s(0x79a1), s(0x0780), s(0x0d80), s(0x1808), None]
+};
+const PUBLISH: [Option<u16>; 11] = {
+    const fn s(v: u16) -> Option<u16> { Some(v) }
+    [s(0xb5f3), s(0x0006), s(0x2000), s(0xb087), s(0x9006), s(0x9005), s(0x9004), s(0x2052), None, None, s(0x78f4)]
+};
+/// Sender's device in our announcements while the firmware copies them, to tell them from its own. It
+/// stands for the phone itself, like 0, with numbers of objects that do not exist.
+const OURS: u8 = 3;
+/// The main program is at this address, and its code at this offset in flash.
+const PROGRAM: (u32, usize) = (0xf000_0000, 0x4_0000);
+
+impl Router {
+    /// Look for the functions in the firmware. Without them there is no network.
+    pub fn find(flash: &[u8]) -> Option<Router> {
+        let half = |at: usize| u16::from_le_bytes([flash[at], flash[at + 1]]);
+        let find = |code: &[Option<u16>]| {
+            let last = flash.len().saturating_sub(code.len() * 2);
+            let mut found = (PROGRAM.1..last).step_by(2).filter(|&at| code.iter().enumerate().all(|(i, c)| c.is_none_or(|c| c == half(at + 2 * i))));
+            let at = found.next()?;
+            found.next().is_none().then_some(PROGRAM.0 + (at - PROGRAM.1) as u32)
+        };
+        Some(Router { send: find(&SEND)?, publish: find(&PUBLISH)? })
+    }
+
+    /// Where to call `Hle::route`; no address if nothing was found.
+    pub fn entry(router: &Option<Router>) -> u32 {
+        router.map_or(u32::MAX, |r| r.send)
+    }
+}
 
 #[derive(Default, Debug)]
 pub struct Hle {
@@ -57,6 +102,48 @@ impl Hle {
         };
         cpu.jump(cpu.r[14]);
         true
+    }
+
+    /// The firmware is about to pass on the message at r0. Those between its other parts and its network
+    /// and call servers go over the link to the DSP, where `network` answers in the servers' place.
+    /// What comes back is made to look as though the servers had sent it.
+    pub fn route(&mut self, router: Router, cpu: &mut Cpu, soc: &mut Soc) {
+        // Without a SIM card there is no network either.
+        if soc.simif.sim.is_none() {
+            return;
+        }
+        let at = cpu.r[0];
+        let mut head = [0; 10];
+        for (i, b) in head.iter_mut().enumerate() {
+            let va = at + i as u32;
+            *b = cpu.peek32(soc, va).unwrap_or(0).to_le_bytes()[va as usize & 3];
+        }
+        let [_, to, from, resource, _, _, receiver, sender, _, id] = head;
+        let server = match resource {
+            network::CALLS => network::CALL_SERVER,
+            network::NETWORK => network::NETWORK_SERVER,
+            _ => return,
+        };
+        let there = network::DEVICE;
+        if from == there && sender == server {
+            self.note("network: a message from our stand-in delivered as the phone's own");
+            cpu.poke8(soc, at, 0);
+            let everyone = [to, receiver] == network::EVERYONE;
+            cpu.poke8(soc, at + 2, if everyone { OURS } else { 0 });
+            if everyone {
+                cpu.r[1] = 0;
+                cpu.jump(router.publish | 1);
+            }
+        } else if from == OURS && sender == server {
+            // A copy of an announcement, on its way to one of those who asked for it.
+            cpu.poke8(soc, at + 2, 0);
+        } else if (receiver == server || receiver == 0) && to == 0 && soc.dsp.network.serves(resource, id) {
+            self.note("network: a question to the phone's own server answered by our stand-in");
+            cpu.poke8(soc, at + 1, there);
+        } else if sender == server && from == 0 && soc.dsp.network.silences(resource, id) {
+            self.note("network: an announcement by the phone's own server kept back");
+            cpu.poke8(soc, at + 1, there);
+        }
     }
 
     /// Services we cannot reproduce report failure; the firmware has a path for that.

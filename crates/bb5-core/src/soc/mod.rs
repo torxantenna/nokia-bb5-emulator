@@ -25,6 +25,7 @@ pub mod simif;
 pub mod xti;
 
 use crate::cpu::Bus;
+use crate::network::{Message, Network};
 use std::collections::BTreeMap;
 
 pub const SDRAM_BASE: u32 = 0x1000_0000;
@@ -173,6 +174,7 @@ impl Soc {
         self.unmodelled = old.unmodelled;
         self.verbose = old.verbose;
         self.dsp.log = old.dsp.log;
+        self.dsp.network = old.dsp.network.restarted();
         self.mmc.verbose = old.mmc.verbose;
         self.mmc.insert(old.mmc.card);
         self.simif.verbose = old.simif.verbose;
@@ -368,6 +370,16 @@ impl Soc {
     pub fn set_power_key(&mut self, down: bool) {
         self.cbus.set_power_key(down);
         self.wires();
+    }
+
+    /// Have the mobile network do something. What it tells the phone gets there at once, if the phone
+    /// is on; what it tells a phone that is not on is lost.
+    pub fn with_network(&mut self, act: impl FnOnce(&mut Network, u64) -> Vec<Message>) {
+        let messages = act(&mut self.dsp.network, self.cycles);
+        if self.dsp.up() && !self.cbus.off {
+            self.dsp.tell(messages, self.cycles);
+            self.schedule();
+        }
     }
 
     /// Plug a charger in, or pull it out.
