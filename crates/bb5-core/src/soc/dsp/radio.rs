@@ -1,8 +1,9 @@
 //! Stand-in for the DSP's work on GSM: it finds the cell, keeps the time of its frames, and passes blocks
-//! between the phone's own software and the network in `gsm`. There is no radio, and no speech.
+//! between the phone's own software and a network, ours in `gsm` or one from outside. There is no radio, and no speech.
 //! See `docs/radio-study.md` for the messages.
 
 use super::{CPU_HZ, DEVICE, MCU, MEDIUM};
+use crate::gsm::outside::{Outside, Part};
 use crate::gsm::{cell, Block, Gsm, Way};
 use crate::state::{numbered, state};
 
@@ -68,6 +69,8 @@ const LOOKING: u64 = CPU_HZ / 5;
 const FRAMES: u64 = 26;
 const FRAMES_TAKE: u64 = CPU_HZ / 25 * 3;
 const ROUND: u64 = 51;
+/// Longer than any wait between two requests for a channel.
+const LONGEST: u64 = 1000;
 /// The level is told once in so many frames, in this one.
 const LEVEL_EVERY: u64 = 104;
 const LEVEL_AT: u64 = 7;
@@ -83,8 +86,40 @@ pub struct Radio {
     /// The next frame whose end matters.
     next: u64,
     measuring: bool,
+    /// How far the frames of a network from outside are ahead of our own count; 0 for our network.
+    ahead: u64,
 }
-state!(Radio { tuned, next, measuring });
+state!(Radio { tuned, next, measuring, ahead });
+
+/// The network at the other end.
+pub enum Air<'a> {
+    Own(&'a mut Gsm),
+    Outside(&'a mut Outside),
+}
+
+impl Air<'_> {
+    fn channel(&self) -> u16 {
+        match self {
+            Air::Own(_) => cell::CHANNEL,
+            Air::Outside(o) => o.channel(),
+        }
+    }
+
+    /// There is a network, whether the phone knows it or not.
+    fn there(&self) -> bool {
+        match self {
+            Air::Own(_) => true,
+            Air::Outside(o) => o.alive(),
+        }
+    }
+
+    fn lost(&mut self) {
+        match self {
+            Air::Own(gsm) => gsm.lost(),
+            Air::Outside(o) => o.leave(),
+        }
+    }
+}
 
 type Messages = Vec<(u64, Vec<u8>)>;
 
@@ -113,33 +148,67 @@ fn wide_message(object: u8, contents: &[u8]) -> Vec<u8> {
 }
 
 /// A block whose first frame was this one.
-fn block(kind: u8, first: u64, data: &[u8]) -> Vec<u8> {
-    let ([a, b, c], [high, low]) = (frame_bytes(first), cell::CHANNEL.to_be_bytes());
+fn block(channel: u16, kind: u8, first: u64, data: &[u8]) -> Vec<u8> {
+    let ([a, b, c], [high, low]) = (frame_bytes(first), channel.to_be_bytes());
     message(DOWN, &[&[kind, cell::COLOUR, 0, a, b, c, high, low, 0, 0], data].concat())
 }
 
 impl Radio {
+    /// The network's frame going on, and when one of its frames ends.
+    fn frame_at(&self, now: u64) -> u64 {
+        frame(now).wrapping_add(self.ahead)
+    }
+
+    fn end(&self, frame: u64) -> u64 {
+        end(frame.wrapping_sub(self.ahead).min(u64::MAX >> 32))
+    }
+
+    /// The frame at whose end a block from outside is complete, if that is before the next that matters.
+    fn arrives(&self, air: &Air) -> Option<u64> {
+        let Air::Outside(o) = air else { return None };
+        o.next().map(|first| first + 3).filter(|last| *last <= self.next)
+    }
+
     /// When the next frame that matters ends.
-    pub fn due(&self) -> Option<u64> {
-        (self.tuned != Tuned::Nothing).then(|| end(self.next))
+    pub fn due(&self, air: &Air) -> Option<u64> {
+        (self.tuned != Tuned::Nothing).then(|| self.end(self.arrives(air).unwrap_or(self.next)))
+    }
+
+    /// The phone listens to the network that there is, not to one from before it was saved.
+    fn knows(&self, air: &Air) -> bool {
+        match air {
+            Air::Own(_) => self.ahead == 0,
+            Air::Outside(o) => o.joined(),
+        }
+    }
+
+    /// How long the phone may run until it is as far as the network, if it follows one.
+    pub fn leash(&self, outside: &mut Outside, now: u64) -> Option<u64> {
+        let at = self.frame_at(now);
+        outside.leash(at).map(|frames| if frames == 0 { 0 } else { self.end(at + frames - 1).saturating_sub(now) })
     }
 
     /// What happens on the phone's channel up to now. `level` is that of the cell in dBm, if there is one.
-    pub fn step(&mut self, gsm: &mut Gsm, level: Option<i8>, now: u64) -> Vec<Vec<u8>> {
+    pub fn step(&mut self, air: &mut Air, level: Option<i8>, now: u64) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
-        while self.due().is_some_and(|due| due <= now) {
-            match level {
-                Some(level) => self.frame(gsm, level, now, &mut out),
+        while self.due(air).is_some_and(|due| due <= now) {
+            let arrived = self.arrives(air).is_some();
+            match level.filter(|_| self.knows(air)) {
+                Some(_) if arrived => {
+                    self.pass_on(air, &mut out);
+                    continue;
+                }
+                Some(level) => self.frame(air, level, now, &mut out),
                 None if self.tuned == Tuned::Cell => {
-                    gsm.lost();
+                    air.lost();
                     *self = Radio::default();
                     out.push(message(LOST, &[0; 4]));
                     break;
                 }
                 // On a channel of its own, the phone counts unreadable blocks.
                 None => {
-                    gsm.lost();
-                    self.silence(&mut out);
+                    air.lost();
+                    self.silence(air.channel(), &mut out);
                 }
             }
             self.next = (self.next + 1..).find(|f| self.matters(*f)).unwrap();
@@ -160,34 +229,57 @@ impl Radio {
             }
     }
 
-    fn frame(&mut self, gsm: &mut Gsm, level: i8, now: u64, out: &mut Vec<Vec<u8>>) {
+    /// Give the phone a block from outside, if it is for it.
+    fn pass_on(&self, air: &mut Air, out: &mut Vec<Vec<u8>>) {
+        let Air::Outside(o) = air else { return };
+        let own = match self.tuned {
+            Tuned::Small => Some(false),
+            Tuned::Speech => Some(true),
+            _ => None,
+        };
+        if let Some((part, first, data)) = o.take(own) {
+            let kind = match part {
+                Part::Broadcast => BROADCAST,
+                Part::Common | Part::Request => COMMON,
+                Part::Small => SMALL,
+                Part::Speech => FAST,
+                Part::SmallSlow | Part::SpeechSlow => SLOW,
+            };
+            out.push(block(o.channel(), kind, first, &data));
+        }
+    }
+
+    fn frame(&mut self, air: &mut Air, level: i8, now: u64, out: &mut Vec<Vec<u8>>) {
         let (at, first) = (self.next, self.next.saturating_sub(3));
         if self.measuring && at % LEVEL_EVERY == LEVEL_AT {
             out.push(message(LEVEL, &[0, 0, level as u8, level as u8, 0, 0, 0, 0, 0, 0]));
         }
-        let mut pass = |kind, data: Option<Block>| out.extend(data.map(|d| block(kind, first, &d)));
         let ready = |kind| message(READY, &[kind, 0]);
         let round = at / ROUND;
+        // When the phone can send.
+        match (self.tuned, at % ROUND, at % FRAMES) {
+            (Tuned::Small, 36, _) => out.push(ready(SMALL)),
+            (Tuned::Small, 0, _) if round % 2 == 0 => out.push(ready(SLOW)),
+            (Tuned::Speech, _, 12) => out.push(ready(FAST)),
+            (Tuned::Speech, _, 25) if at / FRAMES % 4 == 3 => out.push(ready(SLOW)),
+            _ => {}
+        }
+        // What our network sends.
+        let Air::Own(gsm) = air else { return };
+        let mut pass = |kind, data: Option<Block>| out.extend(data.map(|d| block(cell::CHANNEL, kind, first, &d)));
         match (self.tuned, at % ROUND, at % FRAMES) {
             (Tuned::Cell, 5, _) => pass(BROADCAST, Some(cell::broadcast(round))),
             (Tuned::Cell, 15 | 19, _) => pass(COMMON, Some(gsm.common(first, now))),
             (Tuned::Small, 25, _) => pass(SMALL, gsm.down(Way::Small, now)),
             (Tuned::Small, 45, _) if round % 2 == 0 => pass(SLOW, gsm.down(Way::Slow, now)),
-            (Tuned::Small, 36, _) => out.push(ready(SMALL)),
-            (Tuned::Small, 0, _) if round % 2 == 0 => out.push(ready(SLOW)),
             (Tuned::Speech, _, 5 | 18) => pass(FAST, gsm.down(Way::Fast, now)),
-            (Tuned::Speech, _, 12) => out.push(ready(FAST)),
-            (Tuned::Speech, _, 25) => match at / FRAMES % 4 {
-                1 => pass(SLOW, gsm.down(Way::Slow, now)),
-                3 => out.push(ready(SLOW)),
-                _ => {}
-            },
+            (Tuned::Speech, _, 25) if at / FRAMES % 4 == 1 => pass(SLOW, gsm.down(Way::Slow, now)),
             _ => {}
         }
     }
 
     /// What a phone on a channel of its own gets without a network.
-    fn silence(&self, out: &mut Vec<Vec<u8>>) {
+    fn silence(&self, channel: u16, out: &mut Vec<Vec<u8>>) {
         let (at, first) = (self.next, self.next.saturating_sub(3));
         if self.measuring && at % LEVEL_EVERY == LEVEL_AT {
             out.push(message(LEVEL, &[0, 0, NOISE as u8, NOISE as u8, 0, 0, 0, 0, 0, 0]));
@@ -197,14 +289,14 @@ impl Radio {
             _ => at % (2 * ROUND) == 45,
         };
         if slow {
-            let mut block = block(SLOW, first, &[0; 23]);
+            let mut block = block(channel, SLOW, first, &[0; 23]);
             block[UNREADABLE] = 1;
             out.push(block);
         }
     }
 
     /// A message from the phone, and the answers with the time each comes.
-    pub fn receive(&mut self, m: &[u8], gsm: &mut Gsm, level: Option<i8>, now: u64) -> Messages {
+    pub fn receive(&mut self, m: &[u8], air: &mut Air, level: Option<i8>, now: u64) -> Messages {
         let (Some(&resource), Some(&id)) = (m.get(3), m.get(9)) else { return Vec::new() };
         let contents = &m[10..];
         let b = |i: usize| contents.get(i).copied().unwrap_or(0);
@@ -218,21 +310,28 @@ impl Radio {
                 _ => Vec::new(),
             };
         }
-        let at = frame(now);
+        // What is on the air, and what the phone hears of the network that it knows.
+        let there = level.filter(|_| air.there());
+        let level = level.filter(|_| self.knows(air));
+        let at = self.frame_at(now);
         match id {
-            LOOK | LOOK_AGAIN => vec![(now + LOOKING, message(SEEN, &seen(b(0), level)))],
+            LOOK | LOOK_AGAIN => vec![(now + LOOKING, message(SEEN, &seen(b(0), air.channel(), there)))],
             FIND | FIND_AGAIN => {
                 let channels: Vec<u16> = contents.get(2..).unwrap_or_default().chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-                if level.is_none() || !channels.contains(&cell::CHANNEL) {
+                if there.is_none() || !channels.contains(&air.channel()) {
                     return vec![(now + LOOKING, message(NOT_FOUND, &[0, 0, 0, 0, b(2), b(3), 0, 0]))];
                 }
+                if let (Air::Outside(o), Tuned::Nothing) = (&mut *air, self.tuned) {
+                    self.ahead = o.join().unwrap_or(at).wrapping_sub(frame(now));
+                }
+                let at = self.frame_at(now);
                 // A beacon to find the frequency by comes five times in a round, and what tells the
                 // time in the frame after it.
                 let first = (at + 4..).find(|f| f % ROUND < 50 && f % ROUND % 10 == 0).unwrap();
-                let ([x, y, z], [high, low]) = (frame_bytes(first), cell::CHANNEL.to_be_bytes());
+                let ([x, y, z], [high, low]) = (frame_bytes(first), air.channel().to_be_bytes());
                 vec![
-                    (end(first), message(FOUND, &[0, x, y, z, high, low, 0, 0])),
-                    (end(first + 1), block(BEACON, first + 1, &cell::beacon(first + 1))),
+                    (self.end(first), message(FOUND, &[0, x, y, z, high, low, 0, 0])),
+                    (self.end(first + 1), block(air.channel(), BEACON, first + 1, &cell::beacon(first + 1))),
                 ]
             }
             TUNE => {
@@ -251,9 +350,12 @@ impl Radio {
                     self.next = at + 2;
                 }
                 self.measuring &= tuned != Tuned::Nothing;
-                vec![(end(at + 1), message(TUNED, &[b(12) >> 6 & 1, 0, 0, 0]))]
+                vec![(self.end(at + 1), message(TUNED, &[b(12) >> 6 & 1, 0, 0, 0]))]
             }
             KEEP_TIME | KEPT_TIME => {
+                if let Air::Outside(o) = air {
+                    o.leave();
+                }
                 *self = Radio::default();
                 vec![(now + CPU_HZ / 100, message(if id == KEEP_TIME { TIME_KEPT } else { TIME_LEFT }, &[0; 4]))]
             }
@@ -262,13 +364,15 @@ impl Radio {
                 Vec::new()
             }
             ACCESS => {
-                // Not every frame is for asking.
-                let sent = (at + 6..).find(|f| (14..=36).contains(&(f % ROUND))).unwrap();
+                let sent = turn(at, contents);
                 if level.is_some() {
-                    gsm.access(b(2), sent);
+                    match air {
+                        Air::Own(gsm) => gsm.access(b(2), sent),
+                        Air::Outside(o) => o.access(b(2), sent),
+                    }
                 }
                 let [x, y, z] = frame_bytes(sent);
-                vec![(end(sent), message(ASKED, &[b(2), x, y, z, 0, 0]))]
+                vec![(self.end(sent), message(ASKED, &[b(2), x, y, z, 0, 0]))]
             }
             UP => {
                 let way = match b(1) {
@@ -277,7 +381,11 @@ impl Radio {
                     _ => Way::Fast,
                 };
                 if let Some(data) = contents.get(4..).filter(|_| level.is_some()) {
-                    gsm.up(way, &data[..data.len().min(23)], now);
+                    let data = &data[..data.len().min(23)];
+                    match air {
+                        Air::Own(gsm) => gsm.up(way, data, now),
+                        Air::Outside(o) => o.up(way, self.tuned == Tuned::Speech, data, at),
+                    }
                 }
                 Vec::new()
             }
@@ -286,11 +394,27 @@ impl Radio {
     }
 }
 
+/// The frame for a request for a channel. After the first, the phone says from which frame on (the
+/// lower half of its number) and how many turns to wait: it drew lots, so that phones do not disturb
+/// each other again and again.
+fn turn(at: u64, contents: &[u8]) -> u64 {
+    let (from, turns) = match contents {
+        [_, 1, _, turns, high, low, ..] => {
+            let wait = u16::from_be_bytes([*high, *low]).wrapping_sub((at % cell::FRAMES) as u16) as u64;
+            (at + if wait < LONGEST { wait } else { 0 }, *turns)
+        }
+        _ => (at, 0),
+    };
+    // Not every frame is for asking.
+    let mut free = (from.max(at + 6)..).filter(|f| matches!(f % ROUND, 4 | 5 | 14..=36 | 45 | 46));
+    free.nth(turns.into()).unwrap()
+}
+
 /// What is on the air in these bands, strongest first.
-fn seen(bands: u8, level: Option<i8>) -> Vec<u8> {
+fn seen(bands: u8, channel: u16, level: Option<i8>) -> Vec<u8> {
     let low = bands & LOW_BAND != 0;
-    let ours = level.filter(|_| low).map(|level| (cell::CHANNEL, level));
-    let others = (if low { 1 } else { 128 }..).filter(|c| *c != cell::CHANNEL).map(|c| (c, NOISE));
+    let ours = level.filter(|_| low).map(|level| (channel, level));
+    let others = (if low { 1 } else { 128 }..).filter(|c| *c != channel).map(|c| (c, NOISE));
     let list = ours.into_iter().chain(others).take(LOOKED_AT);
     [0, bands << 4].into_iter().chain(list.flat_map(|(channel, level)| [(channel >> 8) as u8, channel as u8, 0, level as u8])).collect()
 }
@@ -298,9 +422,11 @@ fn seen(bands: u8, level: Option<i8>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gsm::outside::Packet;
+    use crate::state::State;
 
     fn ask(radio: &mut Radio, gsm: &mut Gsm, level: Option<i8>, now: u64, id: u8, contents: &[u8]) -> Messages {
-        radio.receive(&message(id, contents), gsm, level, now)
+        radio.receive(&message(id, contents), &mut Air::Own(gsm), level, now)
     }
 
     fn tune(kinds: [u8; 4]) -> Vec<u8> {
@@ -318,19 +444,58 @@ mod tests {
         assert_eq!(ask(&mut r, &mut g, None, 0, FIND, &[3, 5, 0, 20])[0].1[9], NOT_FOUND);
         assert_eq!(ask(&mut r, &mut g, level, 0, FIND, &[3, 5, 0, 21])[0].1[9], NOT_FOUND);
 
-        assert_eq!(r.due(), None);
+        assert_eq!(r.due(&Air::Own(&mut g)), None);
         assert_eq!(ask(&mut r, &mut g, level, 0, TUNE, &tune([BROADCAST, BROADCAST, 0, 0]))[0].1[10], 1);
         ask(&mut r, &mut g, level, 0, MEASURE, &[]);
         let mut kinds = [0; 3];
-        while let Some(due) = r.due().filter(|due| *due < 10 * CPU_HZ) {
-            for m in r.step(&mut g, level, due) {
+        while let Some(due) = r.due(&Air::Own(&mut g)).filter(|due| *due < 10 * CPU_HZ) {
+            for m in r.step(&mut Air::Own(&mut g), level, due) {
                 kinds[match (m[9], m[10]) { (LEVEL, _) => 0, (DOWN, BROADCAST) => 1, _ => 2 }] += 1;
             }
         }
         // In 2166 frames.
         assert_eq!(kinds, [21, 43, 86]);
-        let gone = r.step(&mut g, None, 11 * CPU_HZ);
-        assert_eq!((gone.len(), gone[0][9], r.due()), (1, LOST, None));
+        let gone = r.step(&mut Air::Own(&mut g), None, 11 * CPU_HZ);
+        assert_eq!((gone.len(), gone[0][9], r.due(&Air::Own(&mut g))), (1, LOST, None));
+    }
+
+    #[test]
+    fn requests_keep_their_distance() {
+        assert_eq!(turn(51_000, &[0, 0, 5, 0x49, 0, 0]), 51_014);
+        // From frame 65,600 (64 more than 65,536) on, the third turn.
+        assert_eq!(turn(65_500, &[0, 1, 5, 2, 0, 64]), 65_602);
+        assert_eq!(turn(51_000, &[0, 1, 5, 0, 0, 0]), 51_014);
+        assert_eq!(turn(51_000, &[0, 1]), 51_014);
+    }
+
+    #[test]
+    fn a_phone_follows_the_network_outside() {
+        let packet = |frame| Packet { frame, channel: 33, slot: 0, sub: 0, part: Part::Broadcast, data: vec![7; 23] };
+        let (mut r, mut o, now, level) = (Radio::default(), Outside::new(), 100 * CPU_HZ, Some(-60));
+        let find = message(FIND, &[3, 5, 0, 33]);
+        assert_eq!(r.receive(&find, &mut Air::Outside(&mut o), level, now)[0].1[9], NOT_FOUND);
+        o.heard(packet(1000));
+        assert_eq!(r.receive(&find, &mut Air::Outside(&mut o), None, now)[0].1[9], NOT_FOUND);
+        assert_eq!(r.receive(&find, &mut Air::Outside(&mut o), level, now)[0].1[9], FOUND);
+        r.receive(&message(TUNE, &tune([BROADCAST, BROADCAST, 0, 0])), &mut Air::Outside(&mut o), level, now);
+        // It never gets ahead, and is given what was sent with the right numbers.
+        let (mut at, mut blocks) = (now, Vec::new());
+        for i in 1..=20 {
+            o.heard(packet(1000 + 10 * i));
+            while let Some(more) = r.leash(&mut o, at).filter(|more| *more > 0) {
+                at += more;
+                blocks.extend(r.step(&mut Air::Outside(&mut o), level, at));
+            }
+            assert_eq!(r.frame_at(at) - cell::FRAMES, 1000 + 10 * i);
+        }
+        assert_eq!(blocks.len(), 19);
+        assert_eq!((&blocks[0][9..12], &blocks[0][13..18]), (&[DOWN, BROADCAST, cell::COLOUR][..], &[0, 3, 0xf2, 0, 33][..]));
+        // Saved, it goes on with our network, which it has to find first.
+        let (mut saved, mut g) = (Vec::new(), Gsm::new("Emulator"));
+        r.save(&mut saved);
+        let mut r: Radio = crate::state::read(&mut &saved[..]).unwrap();
+        assert_eq!(r.step(&mut Air::Own(&mut g), level, at + CPU_HZ)[0][9], LOST);
+        assert_eq!(r.due(&Air::Own(&mut g)), None);
     }
 
     #[test]
@@ -342,8 +507,8 @@ mod tests {
                     m[3] = resource;
                     m.truncate(length);
                     let (mut r, mut g) = (Radio::default(), Gsm::new(""));
-                    r.receive(&m, &mut g, Some(-60), 0);
-                    r.step(&mut g, Some(-60), CPU_HZ / 2);
+                    r.receive(&m, &mut Air::Own(&mut g), Some(-60), 0);
+                    r.step(&mut Air::Own(&mut g), Some(-60), CPU_HZ / 2);
                 }
             }
         }

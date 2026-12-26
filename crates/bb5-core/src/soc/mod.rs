@@ -24,6 +24,7 @@ pub mod sd;
 pub mod simif;
 pub mod xti;
 
+use crate::gsm::outside::Outside;
 use crate::cpu::Bus;
 use crate::network::Network;
 use std::collections::BTreeMap;
@@ -391,6 +392,20 @@ impl Soc {
             self.schedule();
         }
         done
+    }
+
+    /// Exchange something with a network from outside, if the phone is turned to one. Returns that, and
+    /// how many cycles the phone may run until it is as far as the network, if it follows one.
+    pub fn with_outside<T: Default>(&mut self, act: impl FnOnce(&mut Outside) -> T) -> (Option<u64>, T) {
+        let Some(outside) = &mut self.dsp.outside else { return (None, T::default()) };
+        let done = act(outside);
+        if self.cbus.off || !self.dsp.up() {
+            self.dsp.outside.iter_mut().for_each(Outside::leave);
+            return (None, done);
+        }
+        self.dsp.stir(self.cycles);
+        self.schedule();
+        (self.dsp.leash(self.cycles), done)
     }
 
     /// Plug a charger in, or pull it out.

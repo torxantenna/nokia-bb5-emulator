@@ -106,18 +106,26 @@ impl Default for Sim {
 impl Sim {
     /// A new card with no contacts or messages.
     pub fn new() -> Self {
+        Self::with_subscriber(123_456_789)
+    }
+
+    /// The same for another subscriber, by the last ten digits of the number. A network tells phones
+    /// apart by it.
+    pub fn with_subscriber(number: u64) -> Self {
+        let number = number % 10_000_000_000;
         let fresh = || Code { pin: code(PIN), puk: code(PUK), tries: TRIES, unblock_tries: UNBLOCK_TRIES };
         let mut sim = Sim { files: Vec::new(), codes: [fresh(), fresh()], pin_off: true };
         let mut plain = |folder, id, read, update, data: &[u8]| {
             sim.files.push(File { folder, id, kind: PLAIN, access: [read, update], record: 0, data: data.to_vec() });
         };
-        // Card number: 89 for telephones, then the pattern.
-        plain(MF, 0x2fe2, ALWAYS, MAKER, &swapped("89001011234567890123"));
+        // Card number: 89 for telephones, then a pattern, or the subscriber.
+        let card = if number == 123_456_789 { "89001011234567890123".into() } else { format!("89001010{number:010}00") };
+        plain(MF, 0x2fe2, ALWAYS, MAKER, &swapped(&card));
         plain(MF, 0x2f05, ALWAYS, PIN1, b"en");
         // Language, by GSM 03.38: English.
         plain(GSM, 0x6f05, ALWAYS, PIN1, &[1, 0xff, 0xff, 0xff]);
-        // Subscriber 001 01 0123456789.
-        plain(GSM, 0x6f07, PIN1, MAKER, &[[8].as_slice(), &swapped("9001010123456789")].concat());
+        // The subscriber, in the network 001 01 for tests.
+        plain(GSM, 0x6f07, PIN1, MAKER, &[[8].as_slice(), &swapped(&format!("900101{number:010}"))].concat());
         plain(GSM, 0x6f20, PIN1, PIN1, &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 7]);
         plain(GSM, 0x6f30, PIN1, PIN1, &[0xff; 48]);
         // Search for the home network every 30 minutes.
@@ -584,6 +592,14 @@ mod tests {
 
     fn wide(digits: &str) -> Vec<u8> {
         code(digits).to_vec()
+    }
+
+    #[test]
+    fn subscribers() {
+        let subscriber = |sim: &Sim| sim.files.iter().find(|f| f.id == 0x6f07).unwrap().data.clone();
+        assert_eq!(subscriber(&Sim::with_subscriber(9_876_543_210)), [8, 9, 0x10, 0x10, 0x89, 0x67, 0x45, 0x23, 0x01]);
+        assert_eq!(subscriber(&Sim::with_subscriber(5)).len(), 9);
+        assert!(Sim::with_subscriber(1).fingerprint() != Sim::new().fingerprint());
     }
 
     #[test]

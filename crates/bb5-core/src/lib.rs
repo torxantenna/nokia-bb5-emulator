@@ -10,6 +10,8 @@ pub mod hle;
 pub mod machine;
 pub mod microphone;
 pub mod network;
+#[cfg(target_os = "linux")]
+pub mod osmocom;
 pub mod pm;
 pub mod sim;
 pub mod soc;

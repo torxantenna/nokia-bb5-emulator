@@ -5,6 +5,7 @@
 //! messages through two rings of 16 cells. Field meanings come from the firmware's own MDI crash dump
 //! ("Cntrs: M2D W/R %d / %d, D2M W/R %d / %d") and its mailbox code.
 
+use crate::gsm::outside::Outside;
 use crate::network::Network;
 use crate::state::{read, Error, State};
 mod audio;
@@ -94,6 +95,8 @@ pub struct Dsp {
     audio: audio::Audio,
     pub network: Network,
     radio: radio::Radio,
+    /// A network from outside, in place of ours. Not part of a saved phone.
+    pub outside: Option<Outside>,
     /// The phone is shaking.
     pub vibrating: bool,
     /// Phonet messages, both ways: cycle, from the MCU, bytes.
@@ -108,14 +111,27 @@ fn set_word(ram: &mut [u8], at: usize, v: u32) {
     ram[at..at + 4].copy_from_slice(&v.to_le_bytes());
 }
 
+/// The network that the phone hears.
+fn air<'a>(outside: &'a mut Option<Outside>, network: &'a mut Network) -> radio::Air<'a> {
+    match outside {
+        Some(outside) => radio::Air::Outside(outside),
+        None => radio::Air::Own(&mut network.gsm),
+    }
+}
+
 impl Dsp {
+    /// How long the phone may run until it is as far as the network from outside, if it follows one.
+    pub fn leash(&mut self, now: u64) -> Option<u64> {
+        self.radio.leash(self.outside.as_mut()?, now)
+    }
+
     /// Current doorbells to the MCU.
     pub fn ringing(&self) -> u32 {
         self.ringing
     }
 
     pub fn release(&mut self, now: u64) {
-        *self = Dsp { link: Link::Starting, due: Some(now + LATENCY), log: std::mem::take(&mut self.log), audio: self.audio.restarted(), network: self.network.restarted(), ..Default::default() };
+        *self = Dsp { link: Link::Starting, due: Some(now + LATENCY), log: std::mem::take(&mut self.log), audio: self.audio.restarted(), network: self.network.restarted(), outside: self.outside.take(), ..Default::default() };
     }
 
     /// The MCU rings.
@@ -192,7 +208,9 @@ impl Dsp {
                 }
                 let level = self.network.level();
                 self.network.gsm.step(now);
-                let news = self.radio.step(&mut self.network.gsm, level, now);
+                let mut air = air(&mut self.outside, &mut self.network);
+                let news = self.radio.step(&mut air, level, now);
+                let due = self.radio.due(&air);
                 self.later.extend(news.into_iter().map(|m| (now, m)));
                 self.network.collect();
                 self.audio.record(now, sdram, self.pool.0);
@@ -202,7 +220,7 @@ impl Dsp {
                     self.send(&bytes, now, sdram);
                 }
                 self.flush(iram);
-                if let Some(at) = self.later.iter().map(|(at, _)| *at).chain(self.network.gsm.due()).chain(self.radio.due()).min() {
+                if let Some(at) = self.later.iter().map(|(at, _)| *at).chain(self.network.gsm.due()).chain(due).min() {
                     self.wake(at);
                 }
             }
@@ -258,7 +276,7 @@ impl Dsp {
         match bytes[..] {
             [_, _, _, radio::GSM | radio::WIDEBAND, ..] => {
                 let level = self.network.level();
-                let answers = self.radio.receive(&bytes, &mut self.network.gsm, level, now);
+                let answers = self.radio.receive(&bytes, &mut air(&mut self.outside, &mut self.network), level, now);
                 self.later.extend(answers);
                 self.wake(now + LATENCY);
             }
@@ -321,7 +339,7 @@ impl State for Link {
         Ok(())
     }
 }
-crate::state::state!(Dsp { link, due, ringing, pool, outgoing, later, next_buffer, audio, network, radio, vibrating } skip { log });
+crate::state::state!(Dsp { link, due, ringing, pool, outgoing, later, next_buffer, audio, network, radio, vibrating } skip { log, outside });
 
 #[cfg(test)]
 mod tests {

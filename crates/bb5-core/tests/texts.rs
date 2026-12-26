@@ -107,8 +107,9 @@ fn try_firmware(version: &str, without_coverage: bool) {
     wait(&mut m, 40);
     assert_eq!(sent(&m).len(), 1);
     m.soc.with_network(|n, _| n.set(Settings::default()));
+    // Which of the two comes first is chance.
     for _ in 0..70 {
-        if sent(&m).len() == 1 {
+        if sent(&m).len() == 1 || fates(&m).contains(&Fate::Waiting) {
             wait(&mut m, 10);
         }
     }
