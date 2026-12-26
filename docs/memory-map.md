@@ -45,6 +45,10 @@ Physical addresses, as recovered from the firmware. Names are ours unless the fi
 | 0xffd20000, ffd30000, ffd40000 | 0x20020000, 0x20030000, 0x20040000 | Devices |
 | 0xffff0000 | 0x11ffd000 | Exception vectors |
 
+Messages between the firmware's parts (Phonet) pass through `f012226a`, and announcements to all subscribers of a resource
+through `f012454a`, both with the message's address in r0 (03.31: `f0122226`, `f0124506`). `Hle::route` joins the made-up
+network in there; see [network-study.md](network-study.md).
+
 ## Flash
 
 | Address | Content |

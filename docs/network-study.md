@@ -1,8 +1,8 @@
 # Pretend network: what the study found
 
 The question was whether the phone can be made to show signal bars and an operator name, and whether that makes
-calls and texts realistic. The study used temporary code that changed messages inside the running phone. None of it
-is in the emulator: the phone still shows no coverage.
+calls and texts realistic. The study used temporary code that changed messages inside the running phone. Bars, a
+name and calls have since been built; "What was built" below says how, and corrects what the study got wrong.
 
 ## Results
 
@@ -56,18 +56,48 @@ straight into the message store.
 ## Rules learned
 
 - Announcements can come from outside, through the DSP link: bars and calls were shown that way.
-- Answers cannot. One sent through the DSP link as the answer to a question made the phone restart, and one with sending device 0 is
+- Answers cannot, unless their addresses are corrected inside the phone. One sent through the DSP link as the answer to a question made the phone restart, and one with sending device 0 is
   dropped. Answers have to be the server's own messages, changed on their way out.
 - For a longer answer the message must be allocated longer: `f043b148`, with the size in r2, does so for the network
   server.
 - The servers do not know about the pretend network, so every question the phone asks them must be answered in agreement
   with what was announced.
 
-## What building it would take
+## What was built
 
-1. **Bars and name.** Small: a network that is there from the start, as a counted replacement in `hle.rs`.
-2. **Calls without speech.** Medium: a stand-in that keeps the state of a call and answers for the call server, and
-   controls outside the phone to ring it, answer and hang up.
-3. **Sending texts.** Medium: take the message, answer, show it outside.
-4. **Receiving texts.** Unknown until the way into the message store is found.
-5. **Speech in calls, and internet.** Large, and not studied.
+`network.rs` is the network: its settings, one call, and the messages. It sits behind the link to the DSP. `Hle::route` in
+`hle.rs` connects it to the phone, at two functions that it finds by their code: `f012226a` passes on every message, and
+`f012454a` publishes an announcement to those who subscribed to its resource (03.31: `f0122226` and `f0124506`).
+
+- Questions to the two servers are sent on to the DSP's address instead, and so reach the stand-in. So are the
+  announcements of the firmware's own servers that would contradict it; there they end.
+- What the stand-in sends gets medium 0, device 0 and the server's object, so it looks like the server's own. This lifts both
+  limits under "Rules learned": answers work from outside, at any length.
+- Announcements go to the publishing function, so each part of the phone gets what it asked for.
+- The servers' objects differ between versions: 0x7c and 0x7e in 03.43, 0x7d and 0x7f in 03.31. They are learned from the
+  phone's first question to each.
+
+**Status.** The phone looks at the name only when it finds a network, so for a new name the network goes away for three
+seconds; one is too short. The SIM's service name wins over the network's, so our SIM has none.
+
+**Calls**, contents after the message number. `n` is the number of blocks, the call is always 1:
+
+| Message | Contents |
+|---|---|
+| 0x01 call, 0x02 answer | `00 n`, blocks `07 04 01 00` and `03` with the number, sometimes `0e` with the contact's name; `01 00 00 00 00 00` |
+| 0x07 take a call, 0x08 answer | The call; `01 00` |
+| 0x09 end, 0x0a answer | `01 01 08 04 01 03` both ways |
+| 0x0b being ended by the other end | `01 02`, cause, `07 04 01 00` |
+| 0x0c ended | `01 03`, cause, `07 04 01 00`, `17 08 06 00` and the length of the call in seconds, four bytes |
+| 0x0d state?, 0x0e answer | The call, 0xf0 for any or 0x80 for a connected one, and how much to tell; short block `0b 08 call state 00 01 00 00`, or long `1d len call state 00 01 00 named` and the number. No call: `08 04 02 01` and eight zeros |
+| 0x10 server | `01 00` before the first call, `00 00` after the last |
+| 0x17, 0x19 tone on, off | Answered with `call 00` |
+
+Causes are `08 04 who why`: 1 3 the user, 3 0x10 hung up, 3 0x11 busy, 2 … the server refuses. The phone's `0e` block has to be
+repeated in announcements and answers, or it forgets the name of whom it is calling.
+
+## What more would take
+
+1. **Sending texts.** Medium: take the message, answer, show it outside.
+2. **Receiving texts.** Unknown until the way into the message store is found.
+3. **Speech in calls, and internet.** Large, and not studied.

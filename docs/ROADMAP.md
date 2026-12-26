@@ -6,7 +6,7 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Pretend network | Signal bars and an operator name, then calls and texts between the emulator and the computer | Large, but less than we thought. A [study](network-study.md) got bars, a name, calls in both directions (without speech) and most of sending a text to work with temporary code. Receiving texts, speech and internet are open |
+| Texts, speech in calls, internet | More from the pretend network | Sending texts: medium. Receiving them: the way in is unknown. Speech and internet: large, not studied. See the [study](network-study.md) |
 
 ## Later
 
@@ -29,3 +29,4 @@ What could be added next, in the suggested order. Nothing here is started or pro
 - Lights and vibration: the screen dims, the keypad glows and the phone shakes
 - Battery and charger: set the level, plug the charger in, and the phone charges, warns and switches itself off
 - Camera: photos and zoom, of a drawn landscape, a picture of yours or, in the browser, your webcam
+- Pretend network: signal bars, a name, and calls in both directions, without speech
