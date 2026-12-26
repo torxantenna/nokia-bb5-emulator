@@ -36,7 +36,7 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Documentation of the DSP core and of the messages between it and the MCU | Mailbox and message layouts come from the firmware's own code and crash dumps |
 | Meaning of the shared value table (IDs 2 to 14) | Published with zero values. The audio code reads 2 to 8 |
 | Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), f0 (03), ed (03, 86, 87), fd (25, 26) | None is sent. No harm seen so far |
-| Radio: GSM and WCDMA | No network. The signal icon shows no coverage. A study showed that bars, a name and calls can be made to work: see [network-study.md](network-study.md) |
+| Radio: GSM and WCDMA | None. A stand-in for the firmware's network and call servers gives it coverage and calls; see "The pretend network" below |
 | Sound | Music and tones play. The MCU decodes and mixes music itself, so the DSP's program is not needed for it. Ring sizes, block lengths and the loudness of tones are ours. Loudspeaker, earpiece and headset are not told apart, and the phone's own amplifier and equalizer settings are ignored |
 | Microphone | Recording rings run, and carry silence |
 | Speech codecs, echo control | None |
@@ -50,6 +50,23 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Serial streams (ring DMA at 0x20042400) | Registers hold values, no data moves |
 | Lights | Shown. That BETTY's register 9 bit 7 is the keypad's light is inferred from when it goes on and off. Bit 9, a third light, was never seen in use. Without its light the screen is shown darker; how it looks on a real phone was not compared |
 | Vibration | Shown. The DSP drives the motor; its strength is ignored |
+
+## The pretend network
+
+`network.rs` answers in place of the firmware's own network and call servers. How it works and how we know is in
+[network-study.md](network-study.md).
+
+| Missing or made up | Effect |
+|---|---|
+| Speech | Calls are silent. It goes through the DSP, whose part we have not studied |
+| Texts | None arrive. Sent ones wait in the outbox |
+| Internet (packet data) | The browser and the shops say that no packet data connection is available |
+| Name of a caller who is in the address book | While it rings the phone shows only the number. It does find the contact, and shows the name in the call log and for missed calls. We did not find out what it waits for |
+| Second call, conference | Refused. One call at a time |
+| Tones sent by keys during a call | Accepted and ignored |
+| Supplementary services (codes such as `*#21#`), choosing a network by hand | Still go to the firmware's own servers, which have no network |
+| First press of a menu key at the idle screen | With coverage it only hides the network's name and the date; digits work at once. It comes from the firmware, with whatever status we announce, but was not compared with a real phone |
+| Times until the other end rings (1.5 s) and the phone rings (0.5 s) | Ours |
 
 ## The camera
 
@@ -76,7 +93,7 @@ The card and its interface are modelled, and the phone accepts the card. It is a
 |---|---|
 | Identity: subscriber 001 01 0123456789, card 89001011234567890123, message centre +1 555 010 0000 | The test network 001 01 belongs to nobody |
 | The SIM lock's data, which is in the missing permanent memory | The firmware does not complain, so with blank memory it seems to count as unlocked. A phone with its real memory may refuse this card |
-| Network | Calls end after a few seconds, and messages wait in the outbox |
+| Service name | Left out, as the phone would show it instead of the network's name. Cards made by earlier versions lose theirs, "Test SIM" |
 | Keys and the A3/A8 algorithms | A challenge always gets the same answer, twelve zeros. Nothing asks yet |
 | USIM (3G) and SIM toolkit | The firmware tries the card as a USIM once, is told that it is not one, and goes on. No operator menu |
 | Interface: error interrupts 0x8f to 0x91, the other bits of the control registers | Never raised; ignored. The card's clock of 3.25 MHz is assumed |
@@ -105,7 +122,7 @@ keeps a record that is still there after a restart.
 | Length of `Manager.playTone` | Right up to 2.55 s; longer tones start again from zero. The firmware counts them in 10 ms steps and seems to keep one byte; whether a real phone does the same is unknown |
 | Speed of a real phone | The test program, which redraws its whole screen each time, reaches 48 pictures a second. A real phone's processor runs at 224 MHz and we count 96 million instructions a second, so heavy games may be slower here, or not: nothing was compared |
 | Jazelle, the processor's own Java mode | Reported as absent; the firmware then interprets programs in software |
-| Network | Programs that need it have nothing to connect to |
+| Internet | Programs that need it have nothing to connect to |
 
 ## Not tested
 

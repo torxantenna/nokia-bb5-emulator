@@ -5,9 +5,10 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
-card with contacts, messages and PIN, the camera, and saving the phone.
+card with contacts, messages and PIN, the camera, a made-up network with signal, a name and calls without speech, and
+saving the phone.
 
-**Does not:** network and calls, microphone, Bluetooth, USB, video recording. The DSP, the radio and the boot
+**Does not:** texts, internet, speech in calls, microphone, Bluetooth, USB, video recording. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -39,9 +40,28 @@ The phone is saved beside the zip, as `firmware.phone`, when you close the windo
 Linux with X11 only. Building it on Linux needs the ALSA development files (`libasound2-dev` on Debian and Ubuntu), or
 `--no-default-features` for a version without sound.
 
+## Network and calls
+
+The phone finds a made-up network called Emulator. It exists only inside the emulator: no call leaves it, not even to an
+emergency number, and none can come in from outside.
+
+Dial any number on the phone, press Send, and decide what happens at the other end: it answers, is busy, or hangs up.
+You can also call the phone, from any number or from a withheld one, and answer with its Send key. Calls have no speech.
+
+| | Browser, panel "Network" | Desktop |
+|---|---|---|
+| Other end answers, is busy, hangs up | **Answer**, **Busy**, **Hang up** | Ctrl+A, Ctrl+B, Ctrl+H |
+| Call the phone | Type a number, **Call the phone** | Ctrl+L, from the number given with `--caller` |
+| Coverage off or on | **Turn network off** | Ctrl+N, or start with `--network none` |
+| Name and signal strength | In the panel | `--network "My name:60"` |
+
+On the desktop the window's title shows the call. Without a SIM card there is no network. While there is one, the first
+press of a menu key at the idle screen only hides the network's name and the date; the second one acts. The firmware does this
+by itself.
+
 ## SIM card
 
-A new phone has a SIM card we made up, for the test network 001 01, so there is never a signal. Its PIN is 0000 and
+A new phone has a SIM card we made up, for the test network 001 01. Its PIN is 0000 and
 is not asked for unless you switch that on, under Menu, Settings, Security. After three wrong ones, the PUK is 12345678.
 
 Its contacts (up to 250) can be changed from the computer. In the browser, use the panel "SIM card": add, remove, import
@@ -147,7 +167,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 | `crates/bb5-fw` | Firmware files, flash image |
 | `crates/bb5-card` | Files on the memory card |
 | `crates/bb5-photo` | Reads pictures for the camera |
-| `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, keys, saved state |
+| `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, made-up network, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [feature ideas](docs/ROADMAP.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
 | `tools/midlet` | A Java test program for the phone |
