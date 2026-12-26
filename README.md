@@ -42,7 +42,7 @@ Linux with X11 only. Building it on Linux needs the ALSA development files (`lib
 
 ## Network, calls and texts
 
-The phone finds a made-up network called Emulator. It exists only inside the emulator: no call or text leaves it, not even to an
+The phone finds a made-up GSM network called Emulator, and uses it with its own software, as it would a real one. The network exists only inside the emulator: no call or text leaves it, not even to an
 emergency number, and none can come in from outside.
 
 Dial any number on the phone, press Send, and decide what happens at the other end: it answers, is busy, or hangs up.
@@ -58,6 +58,8 @@ You can also call the phone, from any number or from a withheld one, and answer 
 | Name and signal strength | In the panel | `--network "My name:60"` |
 
 Texts from the phone always arrive. Without coverage they wait in its outbox, and it tries again after about a minute.
+After coverage returns, the phone needs up to a minute to find the network, or more if it was gone for long.
+While its screen is dark, it shows a new name or strength only when you press a key.
 Texts to the phone can have up to 1530 characters, or 670 with letters or signs that the network's own alphabet lacks;
 they wait until the phone is ready. The browser keeps the last 100 texts with the phone until you clear them.
 
@@ -186,7 +188,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 | `crates/bb5-fw` | Firmware files, flash image |
 | `crates/bb5-card` | Files on the memory card |
 | `crates/bb5-photo` | Reads pictures for the camera |
-| `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, made-up network, keys, saved state |
+| `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, made-up GSM network, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [feature ideas](docs/ROADMAP.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
 | `tools/midlet` | A Java test program for the phone |

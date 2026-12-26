@@ -11,9 +11,8 @@ what the camera sees) may be made up. These are the places where we stand in for
 
 | Software of the phone | What we do instead | Why |
 |---|---|---|
-| Call server, network server and the ordinary-text part of the text server | `network.rs` answers for them; `Hle::route` turns their messages away. What you see and use, from the call screen to the inbox, is the phone's own | It was the lowest level whose messages we understood when it was built. Since then the [radio study](radio-study.md) has shown that the phone's own software can do this work |
-| GSM and 3G protocol software | It starts, and then does nothing, as there is no radio and the servers above it are not asked | As above. It ran against a made-up radio in the study; building that is on the [roadmap](ROADMAP.md) |
-| The DSP's program | `soc/dsp/` answers its messages: it makes tones, plays and records what the main program hands over, and switches the motor | It is never run |
+| 3G protocol software | It runs, asks for a 3G network and is told that there is none, so the phone uses GSM | Only a GSM network is made up |
+| The DSP's program | `soc/dsp/` answers its messages: it makes tones, plays and records what the main program hands over, switches the motor, and does the radio's work: finding the cell, keeping its time, passing blocks (`radio.rs`) | It is never run |
 | The boot ROM and its secure services | `hle.rs`: signatures always pass, and data is sealed with a key of our own | We do not have it |
 | Setting up in the factory | A new phone gets the firmware's own default voltage calibration written to its memory | The data is missing |
 
@@ -46,10 +45,10 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 
 | Missing | Effect |
 |---|---|
-| Documentation of the DSP core and of the messages between it and the MCU | Mailbox and message layouts come from the firmware's own code and crash dumps. The [radio study](radio-study.md) has those for GSM |
+| Documentation of the DSP core and of the messages between it and the MCU | Mailbox and message layouts come from the firmware's own code and crash dumps. The [radio study](radio-study.md) has those for GSM; their names and some of their meaning are inferred |
 | Meaning of the shared value table (IDs 2 to 14) | Published with zero values. The audio code reads 2 to 8 |
-| Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), f0 (03), ed (03, 86, 87), fd (25, 26) | None is sent. No harm seen so far |
-| Radio: GSM and WCDMA | None. A stand-in for the firmware's network and call servers gives it coverage and calls; see "The pretend network" below |
+| Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), fd (25, 26) | None is sent. No harm seen so far |
+| Radio | One made-up GSM cell; see "The made-up network" below. No neighbouring cells, no 3G, and no packet data |
 | Sound | Music and tones play. The MCU decodes and mixes music itself, so the DSP's program is not needed for it. Ring sizes, block lengths and the loudness of tones are ours. Loudspeaker, earpiece and headset are not told apart, and the phone's own amplifier and equalizer settings are ignored |
 | Microphone | The voice recorder records a sound file or the computer's microphone; without either, silence. Its loudness is ours, and the phone's own settings for gain and echo are ignored |
 | Speech codecs, echo control | None |
@@ -64,25 +63,31 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Lights | Shown. That BETTY's register 9 bit 7 is the keypad's light is inferred from when it goes on and off. Bit 9, a third light, was never seen in use. Without its light the screen is shown darker; how it looks on a real phone was not compared |
 | Vibration | Shown. The DSP drives the motor; its strength is ignored |
 
-## The pretend network
+## The made-up network
 
-`network.rs` answers in place of the firmware's own network and call servers, and for ordinary texts of its text server. How it works and how we know is in
-[network-study.md](network-study.md).
+`crates/bb5-core/src/gsm/` is a small GSM network: one cell and what stands behind it, written from the public standards (GSM 04.06, 04.08,
+04.11, 05.02). It is outside the phone. Registering, dialling, ringing and texts are the work of the phone's own software, which talks to
+it as to any other network, in blocks of 23 bytes. Wireshark reads what both sides say without complaint. How the phone hands
+over its blocks is in the [radio study](radio-study.md).
 
 | Missing or made up | Effect |
 |---|---|
 | Speech | Calls are silent, and stay so. The DSP's own program handles speech, which never reaches the main program; anything we played would be our invention. See the [study](speech-study.md) |
-| Delivery reports, picture messages, broadcasts | Texts are plain. Reports that the phone asks for never come; picture messages need internet |
-| A full message memory | The phone took almost 450 texts one after the other in a test. What it answers when no more fit was not seen, so we may count such a text as delivered |
-| Pace of texts | The phone loses parts of a text that arrive too fast, so each waits for the one before. After a start they wait until the idle screen, 20 s after the phone's messaging program asks for them. If the phone does not take a part within 30 s it is sent once more, then given up |
-| Time of a text | The computer's, without a time zone |
-| Internet (packet data) | The browser and the shops say that no packet data connection is available |
-| Name of a caller who is in the address book | While it rings the phone shows only the number. It does find the contact, and shows the name in the call log and for missed calls. We did not find out what it waits for |
+| Internet (packet data) | The cell offers none, so the browser and the shops cannot connect. Picture messages need it too |
+| Delivery reports, broadcasts | Reports that the phone asks for never come |
 | Second call, conference | Refused. One call at a time |
-| Tones sent by keys during a call | Accepted and ignored |
-| Supplementary services (codes such as `*#21#`), choosing a network by hand | Still go to the firmware's own servers, which have no network |
-| First press of a menu key at the idle screen | With coverage it only hides the network's name and the date; digits work at once. It comes from the firmware, with whatever status we announce, but was not compared with a real phone |
-| Times until the other end rings (1.5 s) and the phone rings (0.5 s) | Ours |
+| Service codes such as `*#21#` | The network answers "not supported", and the phone says "Request not completed" |
+| Ciphering, checking the SIM card's key | The network asks for neither |
+| Finding the network again | After "network off and on" the phone looks for it at growing intervals of its own, so it can take a minute, and longer after a long time without |
+| New name or strength while the screen is dark | The phone takes it at once, but shows it only when a key is pressed. This comes from the firmware |
+| Losing the network during a call | The phone ends the call by itself after about four seconds. The time is set by our cell; real ones often allow more |
+| Texts while the phone starts | It refuses them at first, as if its memory were full, and tells the network when it is ready; then they are sent again. All of this is the phone's own doing |
+| Texts the phone does not confirm | Sent once more, then given up. What the phone answers when its memory is really full was not seen; it should be the same as while starting |
+| Name of a caller who is in the address book | While it rings the phone shows only the number. It does find the contact, and shows the name in the call log and for missed calls. We did not find out what it waits for |
+| First press of a menu key at the idle screen | With coverage it only hides the network's name and the date; digits work at once. It comes from the firmware, but was not compared with a real phone |
+| Tones sent by keys during a call | The network takes them and does nothing |
+| Emergency calls | Go to the person at the computer like any other. Nothing leaves the emulator |
+| Signal strength | 0 to 100 stands for -103 to -77 dBm. The scale is ours, the bars are the phone's |
 
 ## The camera
 
@@ -144,7 +149,7 @@ keeps a record that is still there after a restart.
 
 - Sound by ear. A song played by the phone was compared with another decoder's output, and key tones with the
   standard's frequencies; nobody has listened to it yet.
-- A real microphone. The browser was tried with a pretend one, the desktop version with a file only.
+- A real microphone. The browser was tried with a simulated one, the desktop version with a file only.
 - Sound on a real device: the desktop version was tried with a virtual one.
 - The desktop version on Windows and macOS.
 - Other Java programs than our own test program and the ones in the firmware.

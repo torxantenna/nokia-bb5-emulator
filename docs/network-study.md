@@ -1,4 +1,8 @@
-# Pretend network: what the study found
+# Pretend network: what the study found (history)
+
+**None of this is in the emulator any more.** It describes an earlier network that answered in place of three of the phone's own
+servers. Since then the phone's own software does that work, with a GSM network [below it](radio-study.md); see
+[MISSING.md](MISSING.md). The page stays for what it says about the firmware's messages.
 
 The question was whether the phone can be made to show signal bars and an operator name, and whether that makes
 calls and texts realistic. The study used temporary code that changed messages inside the running phone. Bars, a
