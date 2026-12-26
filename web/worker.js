@@ -59,7 +59,7 @@ function texts() {
 let looks = -1;
 function pictures() {
   const now = wasm.looks();
-  if (now !== looks) postMessage({ type: 'looks', screen: now & 255, keypad: !!(now & 256), vibrating: !!(now & 512), charger: !!(now & 1024), camera: !!(now & 2048), battery: now >> 16 });
+  if (now !== looks) postMessage({ type: 'looks', screen: now & 255, keypad: !!(now & 256), vibrating: !!(now & 512), charger: !!(now & 1024), camera: !!(now & 2048), microphone: !!(now & 4096), battery: now >> 16 });
   looks = now;
   line();
   texts();
@@ -74,7 +74,7 @@ function pictures() {
 }
 
 // Where sound goes, once the page has somewhere to play it.
-let speaker = null;
+let speaker = null, listener = null;
 function sound() {
   wasm.sound();
   if (!speaker || !wasm.output_length()) return;
@@ -374,6 +374,18 @@ const actions = {
     wasm.show_camera(width, height, pass(new Uint8Array(pixels)));
     postMessage({ type: 'viewed' });
   },
+  // Mono at 48 kHz, played to the microphone each time the phone records. Without samples it hears silence.
+  clip({ samples = new ArrayBuffer(0) }) {
+    if (listener) listener.onmessage = null;
+    listener = null;
+    wasm.play_to_microphone(pass(new Uint8Array(samples)), samples.byteLength);
+  },
+  // The page's microphone.
+  listen({ port, rate }) {
+    actions.clip({});
+    listener = port;
+    port.onmessage = ({ data }) => (looks & 4096) && wasm.hear(pass(new Uint8Array(data)), data.byteLength, rate);
+  },
   charger: ({ plugged }) => wasm.charger(plugged ? 1 : 0),
   battery: ({ percent }) => wasm.battery(percent),
   network({ on, strength, name }) {
@@ -402,7 +414,10 @@ const actions = {
     stop();
     running = false;
     const began = performance.now();
-    while (wasm.cycles() < cycles) wasm.run_exactly(Math.min(cycles - wasm.cycles(), 96e6));
+    while (wasm.cycles() < cycles) {
+      wasm.run_exactly(Math.min(cycles - wasm.cycles(), 96e6));
+      sound();
+    }
     seen.fill(-1);
     pictures();
     postMessage({ type: 'exact', cycles: wasm.cycles(), instructions: wasm.instructions(), ms: performance.now() - began });

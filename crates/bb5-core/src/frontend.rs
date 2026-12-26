@@ -52,6 +52,8 @@ pub struct Looks {
     pub charger: bool,
     /// The phone is looking through its camera.
     pub camera: bool,
+    /// The phone is listening to its microphone.
+    pub microphone: bool,
 }
 
 impl Looks {
@@ -65,6 +67,7 @@ impl Looks {
             battery: cbus.battery.percent() as u8,
             charger: cbus.charger(),
             camera: !cbus.off && m.soc.camera_in_use(),
+            microphone: !cbus.off && m.soc.recording(),
         }
     }
 }

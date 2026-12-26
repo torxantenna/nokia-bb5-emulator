@@ -47,3 +47,25 @@ class Speaker extends AudioWorkletProcessor {
   }
 }
 registerProcessor('speaker', Speaker);
+
+// Sends the worker what a microphone hears, mixed to one channel and in pieces of about 10 ms.
+class Listener extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.piece = new Float32Array(512);
+    this.at = 0;
+    this.port.onmessage = ({ data: { port } }) => { this.to = port; };
+  }
+
+  process([channels]) {
+    const length = channels[0]?.length ?? 0;
+    for (let i = 0; i < length; i++) {
+      this.piece[this.at++] = channels.reduce((sum, channel) => sum + channel[i], 0) / channels.length;
+      if (this.at < this.piece.length) continue;
+      this.to?.postMessage(this.piece.slice().buffer);
+      this.at = 0;
+    }
+    return true;
+  }
+}
+registerProcessor('listener', Listener);

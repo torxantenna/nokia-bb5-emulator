@@ -150,11 +150,68 @@ impl Mixer {
     }
 }
 
+/// The engine asks for the next blocks a moment after the last are full. Up to this long after, they follow on without a gap.
+const PAUSE: u64 = CPU_HZ / 25;
+/// Taps of the filter that brings the microphone from 48 to 8 kHz, and its corner in turns per sample.
+const TAPS: usize = 72;
+const CORNER: f32 = 3400.0 / SAMPLE_RATE as f32;
+
+/// What the microphone hears, as the front end supplies it.
+#[derive(Default)]
+struct Microphone {
+    /// Heard and not yet recorded: 48 kHz, mono.
+    waiting: VecDeque<i16>,
+    /// The last samples recorded, for the filter.
+    past: VecDeque<i16>,
+    flowing: bool,
+}
+
+impl Microphone {
+    /// The next `count` samples. When the front end does not keep up, silence until it is a stretch ahead again.
+    fn take(&mut self, count: usize) -> Vec<i16> {
+        // More than one stretch in hand is only delay.
+        let extra = self.waiting.len().saturating_sub(3 * count);
+        self.waiting.drain(..extra);
+        self.flowing |= self.waiting.len() >= count;
+        let ready = if self.flowing { count.min(self.waiting.len()) } else { 0 };
+        self.flowing &= ready == count;
+        let mut heard: Vec<i16> = self.waiting.drain(..ready).collect();
+        heard.resize(count, 0);
+        heard
+    }
+
+    /// As `take`, for a ring at 8 kHz.
+    fn take_narrow(&mut self, count: usize) -> Vec<i16> {
+        let heard = self.take(count * 6);
+        self.past.resize(TAPS - 6, 0);
+        self.past.extend(heard);
+        let taps: [f32; TAPS] = std::array::from_fn(|i| {
+            let x = i as f32 - (TAPS - 1) as f32 / 2.0;
+            let window = 0.54 - 0.46 * (i as f32 / (TAPS - 1) as f32 * TAU).cos();
+            (x * CORNER * TAU).sin() / (x * TAU / 2.0) * window
+        });
+        let past = self.past.make_contiguous();
+        let narrow = (0..count).map(|n| past[n * 6..].iter().zip(taps).map(|(&s, t)| s as f32 * t).sum::<f32>() as i16).collect();
+        self.past.drain(..count * 6);
+        narrow
+    }
+}
+
+/// Blocks being recorded: when they are full, the ring, and where in it they are.
+struct Recording {
+    at: u64,
+    ring: usize,
+    from: u32,
+    count: u32,
+}
+
 #[derive(Default)]
 pub struct Audio {
     /// The DSP's position in each ring, in bytes, and when it gets there.
     position: [(u32, u64); 4],
     mixer: Mixer,
+    microphone: Microphone,
+    recordings: VecDeque<Recording>,
 }
 
 impl Audio {
@@ -167,7 +224,42 @@ impl Audio {
     pub fn restarted(&mut self) -> Audio {
         let mut mixer = std::mem::take(&mut self.mixer);
         mixer.tone.target = 0.0;
-        Audio { position: Default::default(), mixer }
+        Audio { mixer, ..Audio::default() }
+    }
+
+    /// Whether the phone listens to its microphone.
+    pub fn recording(&self, now: u64) -> bool {
+        RINGS.iter().zip(self.position).any(|(ring, (_, end))| ring.recording && end > 0 && now < end + PAUSE)
+    }
+
+    /// What the microphone heard since the last call: 48 kHz, mono. Only of use while the phone records.
+    pub fn hear(&mut self, sound: &[i16], now: u64) {
+        match self.recording(now) {
+            true => self.microphone.waiting.extend(sound),
+            false => self.microphone = Microphone::default(),
+        }
+    }
+
+    /// Put into shared memory what has been recorded up to now. To be called before the reply that announces it.
+    pub fn record(&mut self, now: u64, sdram: &mut [u8], base: u32) {
+        while self.recordings.front().is_some_and(|r| r.at <= now) {
+            let Some(Recording { ring, from, count, .. }) = self.recordings.pop_front() else { return };
+            let size = RINGS[ring].block;
+            let samples: Vec<u8> = if ring == 1 {
+                // Full scale is taken to be as in playback.
+                let heard = self.microphone.take((count * size / 4) as usize);
+                heard.into_iter().flat_map(|s| ((s as i32) << 9).to_le_bytes()).collect()
+            } else {
+                let heard = self.microphone.take_narrow((count * size / 2) as usize);
+                heard.into_iter().flat_map(i16::to_le_bytes).collect()
+            };
+            for (i, block) in samples.chunks(size as usize).enumerate() {
+                let at = (base + ring as u32 * MEMORY / 4 + (from + i as u32 * size) % (size * BLOCKS)) as usize;
+                if let Some(to) = sdram.get_mut(at..at + block.len()) {
+                    to.copy_from_slice(block);
+                }
+            }
+        }
     }
 
     /// Answer a request, given without its Phonet header. `base` is where the rings start in `sdram`;
@@ -201,12 +293,16 @@ impl Audio {
                 let Ring { block, millis, recording } = RINGS[ring];
                 let count = u16::from_be_bytes([byte(6), byte(7)]) as u32;
                 let (from, ready) = self.position[ring];
+                // A recording goes on where it left off, however late the engine asks for more.
+                let begin = if recording && now < ready + PAUSE { ready } else { ready.max(now) };
+                let end = begin + count as u64 * millis * CPU_HZ / 1000;
                 let start = (base + ring as u32 * MEMORY / 4) as usize;
                 let blocks = (0..count).map(|i| start + ((from + i * block) % (block * BLOCKS)) as usize);
                 for (i, at) in blocks.enumerate() {
                     let block = sdram.get_mut(at..at + block as usize).unwrap_or_default();
-                    let when = ready.max(now) + i as u64 * millis * CPU_HZ / 1000;
+                    let when = begin + i as u64 * millis * CPU_HZ / 1000;
                     match recording {
+                        // Filled when it is full; this is for a phone that is saved in between.
                         true => block.fill(0),
                         false => self.play(ring, block, when),
                     }
@@ -214,9 +310,10 @@ impl Audio {
                 let to = (from + count * block) % (block * BLOCKS);
                 // Playback: ask for the other half as soon as this one starts, so that there is time to
                 // fill it. Recording: these blocks are free to record into again once they are full.
-                let start = ready.max(now);
-                let end = start + count as u64 * millis * CPU_HZ / 1000;
-                at = if recording { end } else { start };
+                at = if recording { end } else { begin };
+                if recording {
+                    self.recordings.push_back(Recording { at, ring, from, count });
+                }
                 self.position[ring] = (to, end);
                 reply.extend(to.to_be_bytes());
             }
@@ -243,7 +340,7 @@ impl Audio {
     }
 }
 
-crate::state::state!(Audio { position } skip { mixer });
+crate::state::state!(Audio { position } skip { mixer, microphone, recordings });
 
 #[cfg(test)]
 mod tests {
@@ -292,6 +389,69 @@ mod tests {
         let after = audio.take(CPU_HZ);
         assert_eq!(after.len(), 24_000);
         assert!(after[..50].iter().any(|s| s[0] != 0) && after[96..].iter().all(|s| s[0] == 0));
+    }
+
+    /// Record for a second and a half with the engine always 0.3 ms late, while hearing two tones.
+    fn recorded(ring: u8, rate: usize, tone: impl Fn(f32) -> f32) -> Vec<i16> {
+        let mut audio = Audio::default();
+        let mut memory = vec![0; MEMORY as usize];
+        let size = RINGS[ring as usize].block as usize;
+        let count = 80 / RINGS[ring as usize].millis as usize / if ring == 1 { 4 } else { 1 };
+        let mut all = vec![];
+        let (mut now, mut heard) = (CPU_HZ, 0);
+        audio.request(&[0, CONFIGURE, 0, ring], now, &mut memory, 0);
+        for _ in 0..1500 / (count * RINGS[ring as usize].millis as usize) {
+            let (full, reply) = audio.request(&[0, EMPTIED, 0, ring, 0, 0, 0, 0, 0, count as u8], now, &mut memory, 0).unwrap();
+            assert!(audio.recording(now));
+            while now < full {
+                now += CPU_HZ / 1000;
+                audio.hear(&[0; 48].map(|_| { heard += 1; (tone(heard as f32 / 48_000.0 * TAU) * 16384.0) as i16 }), now);
+            }
+            audio.record(full, &mut memory, 0);
+            let to = u32::from_be_bytes(reply[4..].try_into().unwrap()) as usize;
+            let from = (to + BLOCKS as usize * size - count * size) % (BLOCKS as usize * size);
+            all.extend_from_slice(&memory[ring as usize * MEMORY as usize / 4 + from..][..count * size]);
+            now = full + 3 * CPU_HZ / 10_000;
+        }
+        // Nothing got lost: the pauses of the engine are no part of the recording.
+        assert_eq!(now / (CPU_HZ / 1000), 1000 + 1500 / (count as u64 * RINGS[ring as usize].millis) * (count as u64 * RINGS[ring as usize].millis));
+        assert!(!audio.recording(now + CPU_HZ));
+        let width = size * 1000 / RINGS[ring as usize].millis as usize / rate;
+        all.chunks(width).map(|b| if width == 4 { (i32::from_le_bytes(b.try_into().unwrap()) >> 9) as i16 } else { i16::from_le_bytes(b.try_into().unwrap()) }).collect()
+    }
+
+    fn strength(sound: &[i16], rate: f32, hz: f32) -> f32 {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, &s) in sound.iter().enumerate() {
+            let turn = i as f32 * hz / rate * TAU;
+            re += s as f32 * turn.cos();
+            im += s as f32 * turn.sin();
+        }
+        2.0 * re.hypot(im) / sound.len() as f32
+    }
+
+    #[test]
+    fn the_microphone_is_recorded_without_gaps() {
+        // Half full scale. At 8 kHz, 7400 Hz would come back as 600 Hz if it were not filtered out.
+        let narrow = recorded(3, 8000, |t| (t * 1000.0).sin() * 0.5 + (t * 7400.0).sin() * 0.5);
+        let part = &narrow[4000..];
+        assert!((strength(part, 8000.0, 1000.0) / 8192.0 - 1.0).abs() < 0.05, "{}", strength(part, 8000.0, 1000.0));
+        assert!(strength(part, 8000.0, 600.0) < 80.0, "{}", strength(part, 8000.0, 600.0));
+        let wide = recorded(1, 48_000, |t| (t * 1000.0).sin());
+        let part = &wide[24_000..];
+        assert!((strength(part, 48_000.0, 1000.0) / 16384.0 - 1.0).abs() < 0.02, "{}", strength(part, 48_000.0, 1000.0));
+    }
+
+    #[test]
+    fn a_silent_microphone_records_silence() {
+        let mut audio = Audio::default();
+        let mut memory = vec![7; MEMORY as usize];
+        audio.hear(&[5; 480], 0);
+        let (full, _) = audio.request(&[0, EMPTIED, 0, 3, 0, 0, 0, 0, 0, 4], 0, &mut memory, 0).unwrap();
+        audio.record(full, &mut memory, 0);
+        let ring = 3 * MEMORY as usize / 4;
+        assert!(memory[ring..ring + 4 * 320].iter().all(|&b| b == 0));
+        assert_eq!(memory[ring + 4 * 320], 7);
     }
 
     #[test]
