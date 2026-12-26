@@ -119,15 +119,15 @@ impl Hle {
             *b = cpu.peek32(soc, va).unwrap_or(0).to_le_bytes()[va as usize & 3];
         }
         let [_, to, from, resource, _, _, receiver, sender, _, id] = head;
-        let server = match resource {
-            network::CALLS => network::CALL_SERVER,
-            network::NETWORK => network::NETWORK_SERVER,
-            _ => return,
-        };
+        if ![network::CALLS, network::NETWORK].contains(&resource) {
+            return;
+        }
+        let server = soc.dsp.network.server(resource, [to, receiver], id);
         let there = network::DEVICE;
-        if from == there && sender == server {
+        if from == there {
             self.note("network: a message from our stand-in delivered as the phone's own");
             cpu.poke8(soc, at, 0);
+            cpu.poke8(soc, at + 7, server);
             let everyone = [to, receiver] == network::EVERYONE;
             cpu.poke8(soc, at + 2, if everyone { OURS } else { 0 });
             if everyone {

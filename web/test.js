@@ -124,6 +124,45 @@ const pixels = page => page.evaluate(() => {
       await page.keyboard.up(key);
       await exact(at += 96e6 * seconds);
     };
+    // The network: a call in each direction, then no coverage, and a new name.
+    const call = () => page.textContent('#network-state');
+    const lines = async (from, to) => hash(Buffer.from((await pixels(page)).slice(from * 240 * 3, to * 240 * 3)));
+    await tap('Escape', 5);
+    check(await call() === 'No call.' && await page.isHidden('#hang-up'), 'the phone has a network');
+    const named = await lines(24, 44);
+    await page.fill('#ring-number', '+1 555 0100');
+    await page.click('#ring button');
+    await exact(at += 96e6 * 2);
+    check(await call() === 'Being called by +15550100.' && await page.isHidden('#answer') && await page.isHidden('#ring'), 'the page calls the phone');
+    await page.screenshot({ path: path.join(out, 'called.png') });
+    await tap('s', 2);
+    check(await call() === 'In a call with +15550100.', 'the phone answers');
+    await page.click('#hang-up');
+    await exact(at += 96e6 * 4);
+    check(await call() === 'No call.', 'and the page hangs up');
+    for (const key of ['5', '5', '5', 's']) await tap(key, 0.6);
+    await exact(at += 96e6 * 2);
+    check(await call() === 'Calling 555, where it rings.' && await page.isVisible('#busy'), 'the phone calls the page');
+    await page.screenshot({ path: path.join(out, 'calling.png') });
+    await page.click('#answer');
+    await exact(at += 96e6 * 2);
+    check(await call() === 'In a call with 555.' && await page.isHidden('#answer'), 'which answers');
+    await page.locator('#network').screenshot({ path: path.join(out, 'network.png') });
+    await tap('Escape', 6);
+    check(await call() === 'No call.', 'and the phone hangs up');
+    await page.click('#network-on');
+    await exact(at += 96e6 * 5);
+    check(await call() === 'No coverage.' && await page.isHidden('#network-name') && await lines(24, 44) !== named, 'the network can be switched off');
+    await page.click('#network-on');
+    await exact(at += 96e6 * 5);
+    check(await lines(24, 44) === named, 'and on again');
+    await page.fill('#network-name', 'Test Net');
+    await page.press('#network-name', 'Enter');
+    await page.fill('#network-strength', '40');
+    await page.evaluate(() => document.activeElement.blur());
+    await exact(at += 96e6 * 8);
+    check(await lines(24, 44) !== named, 'and given another name');
+    await page.screenshot({ path: path.join(out, 'renamed.png') });
     const flag = path.join(out, 'flag.png');
     fs.writeFileSync(flag, Buffer.from(await page.evaluate(() => {
       const canvas = Object.assign(document.createElement('canvas'), { width: 300, height: 300 });
@@ -136,7 +175,8 @@ const pixels = page => page.evaluate(() => {
     }), 'base64'));
     await page.setInputFiles('#camera-picture', flag);
     await page.waitForFunction(() => document.getElementById('camera-state').textContent.includes('flag.png'));
-    await tap('Escape', 5);
+    // With a network, the first key only hides its name.
+    await tap('Escape');
     for (const key of ['Enter', 'ArrowDown', 'ArrowLeft', 'Enter', 'ArrowDown', 'ArrowDown', 'Enter']) await tap(key);
     await tap('Enter', 4);
     const colour = async y => [...(await pixels(page)).slice((y * 240 + 120) * 3, (y * 240 + 121) * 3)].map(v => v >> 7).join('');
@@ -203,6 +243,7 @@ const pixels = page => page.evaluate(() => {
     check((await page.locator('#sim-state').textContent()).startsWith('Taken out, 2'), 'the SIM card stays out');
     await page.screenshot({ path: path.join(out, 'sim.png'), fullPage: true });
     await page.setViewportSize({ width: 380, height: 800 });
+    check(await page.inputValue('#network-name') === 'Test Net' && await page.inputValue('#network-strength') === '40', 'the network is kept with the phone');
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page fits a phone screen');
     await page.screenshot({ path: path.join(out, 'narrow.png'), fullPage: true });
     check(errors.length === 0, `no script errors ${errors.join()}`);

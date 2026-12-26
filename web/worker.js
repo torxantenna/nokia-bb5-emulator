@@ -33,11 +33,22 @@ const PIECES = IDBKeyRange.bound(['card', 0], ['card', Infinity]);
 const put = (name, bytes) => stored('readwrite', files => files.put(bytes, name));
 const remove = name => stored('readwrite', files => files.delete(name));
 
+// The network and its call, when they are not as they were.
+let network = null;
+function line() {
+  const can = wasm.network(), lines = text(), now = `${can} ${lines}`;
+  if (now === network) return;
+  network = now;
+  const [on, strength, name, state] = lines.split('\n');
+  postMessage({ type: 'network', on: on === '1', strength: +strength, name, state, can });
+}
+
 let looks = -1;
 function pictures() {
   const now = wasm.looks();
   if (now !== looks) postMessage({ type: 'looks', screen: now & 255, keypad: !!(now & 256), vibrating: !!(now & 512), charger: !!(now & 1024), camera: !!(now & 2048), battery: now >> 16 });
   looks = now;
+  line();
   for (const display of [0, 1]) {
     const now = wasm.picture(display);
     if (now === seen[display]) continue;
@@ -350,6 +361,16 @@ const actions = {
   },
   charger: ({ plugged }) => wasm.charger(plugged ? 1 : 0),
   battery: ({ percent }) => wasm.battery(percent),
+  network({ on, strength, name }) {
+    const bytes = new TextEncoder().encode(name);
+    wasm.network_set(on ? 1 : 0, strength, pass(bytes), bytes.length);
+    network = null;
+  },
+  ring({ number }) {
+    const bytes = new TextEncoder().encode(number);
+    wasm.ring(pass(bytes), bytes.length);
+  },
+  'far-end': ({ what }) => wasm.far_end(what),
   'read-file'({ path }) {
     const bytes = new TextEncoder().encode(path);
     if (!wasm.card_read(pass(bytes), bytes.length)) throw Error(text());

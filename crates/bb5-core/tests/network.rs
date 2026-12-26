@@ -33,12 +33,22 @@ fn picture(m: &Machine, rows: std::ops::Range<usize>, columns: std::ops::Range<u
 
 #[test]
 fn signal_and_calls() {
+    try_firmware("03.43");
+}
+
+/// Whose servers have other object numbers.
+#[test]
+fn signal_and_calls_with_the_older_firmware() {
+    try_firmware("03.31");
+}
+
+fn try_firmware(version: &str) {
     let Ok(firmware) = std::env::var("BB5_FIRMWARE") else {
         eprintln!("SKIPPED: BB5_FIRMWARE is not set");
         return;
     };
     let package = Package::from_zip(&std::fs::read(firmware).unwrap()).unwrap();
-    let mut m = Machine::new(package.select(None).unwrap().flash(64 << 20).unwrap().bytes);
+    let mut m = Machine::new(package.select(Some(version)).unwrap().flash(64 << 20).unwrap().bytes);
     assert!(m.router.is_some(), "the firmware's message functions were not found");
     m.soc.simif.sim = Some(Sim::new());
     assert!(m.set_clock(frontend::parse_time("2026-12-25 14:30").unwrap()));
@@ -67,7 +77,7 @@ fn signal_and_calls() {
     }
     wait(&mut m, 20);
     assert_eq!((stage(&m), m.soc.dsp.network.number()), (Stage::RingingThere, "5551234".into()));
-    m.soc.with_network(|n, _| n.answer());
+    m.soc.with_network(|n, now| n.answer(now));
     wait(&mut m, 20);
     tap(&mut m, "7");
     assert_eq!(stage(&m), Stage::Connected);
@@ -87,7 +97,7 @@ fn signal_and_calls() {
     loudness(&mut m);
     wait(&mut m, 10);
     assert!(loudness(&mut m) < 100, "still ringing");
-    m.soc.with_network(|n: &mut Network, _| n.hang_up());
+    m.soc.with_network(|n: &mut Network, now| n.hang_up(now));
     wait(&mut m, 40);
     assert_eq!(stage(&m), Stage::None);
     assert!((bars(&m), name(&m)) == with, "not back at the idle screen");
