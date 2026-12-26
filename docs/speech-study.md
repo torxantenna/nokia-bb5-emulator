@@ -39,7 +39,13 @@ The engine sends 0x32 (configure), 0x3b (connect) and 0x3f for ring 3, then 0x36
 samples are 16 bits, mono, at 8 kHz, as `audio.rs` assumed. Our blocks come 0.2 to 0.3 ms late each time, because the
 next ones are timed from the engine's request and not from the end of the last ones. In a long recording this adds up to about 3 ms a second.
 
-## What building it would take
+## Decision
+
+Not built. All of the sound of a call belongs to the DSP's program, which is part of the phone and which we do not run.
+Playing something in its place would be our invention. The microphone is different: the firmware itself takes its sound,
+compresses it and saves it. So the voice recorder gets a microphone, and calls stay silent.
+
+## What building it would have taken
 
 1. **Sound of the call in the core.** Small to medium. Two streams at 8 kHz, one to the phone and one from it, on the phone's own clock.
    The first is mixed into what is heard, with volume and route; the second is silent while muted; a recording gets both. Ringing and
