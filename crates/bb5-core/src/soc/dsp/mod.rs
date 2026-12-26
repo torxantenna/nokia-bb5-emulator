@@ -131,7 +131,7 @@ impl Dsp {
     }
 
     pub fn release(&mut self, now: u64) {
-        *self = Dsp { link: Link::Starting, due: Some(now + LATENCY), log: std::mem::take(&mut self.log), audio: self.audio.restarted(), network: self.network.restarted(), outside: self.outside.take(), ..Default::default() };
+        *self = Dsp { link: Link::Starting, due: Some(now + LATENCY), log: std::mem::take(&mut self.log), audio: self.audio.restarted(), network: self.network.restarted(), outside: self.outside.take().map(Outside::restarted), ..Default::default() };
     }
 
     /// The MCU rings.
@@ -149,6 +149,11 @@ impl Dsp {
 
     fn wake(&mut self, at: u64) {
         self.due = Some(self.due.map_or(at, |due| due.min(at)));
+    }
+
+    /// The phone has a channel with room for speech, as during a call.
+    pub fn speaking(&self) -> bool {
+        self.radio.speaking()
     }
 
     /// Whether the phone can be told anything.

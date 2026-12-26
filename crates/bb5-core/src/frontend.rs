@@ -22,13 +22,29 @@ impl Pace {
     /// Catch up with real time, for at most `limit` milliseconds of work. `now` tells the time.
     /// A phone that cannot keep up runs slower instead of falling ever further behind.
     pub fn run(&mut self, m: &mut Machine, limit: f64, now: impl Fn() -> f64) -> Stop {
+        self.run_with(m, limit, now, |_| None)
+    }
+
+    /// The same for a phone that may follow another clock: `leash` tells for how many cycles it may run,
+    /// or that it goes by real time.
+    pub fn run_with(&mut self, m: &mut Machine, limit: f64, now: impl Fn() -> f64, mut leash: impl FnMut(&mut Machine) -> Option<u64>) -> Stop {
         let start = now();
         let at = self.at.get_or_insert(start);
         *at = at.max(start - 2.0 * limit);
         let slice = SLICE as f64 / CPU_HZ as f64 * 1000.0;
-        while *at < now() && now() < start + limit {
-            let stop = m.run(SLICE);
-            *at += slice;
+        while now() < start + limit {
+            let stop = match leash(m) {
+                Some(0) => break,
+                Some(cycles) => {
+                    *at = now();
+                    m.run(cycles.min(SLICE))
+                }
+                None if *at < now() => {
+                    *at += slice;
+                    m.run(SLICE)
+                }
+                None => break,
+            };
             if stop != Stop::Budget {
                 return stop;
             }
@@ -329,6 +345,13 @@ mod tests {
         let before = m.soc.cycles;
         pace.run(&mut m, 10.0, now);
         assert!(m.soc.cycles - before <= 30 * SLICE);
+        // Another clock lets it go on for so long, and no longer.
+        let (before, mut left) = (m.soc.cycles, 5 * SLICE / 2);
+        pace.run_with(&mut m, 1000.0, now, |m| Some((before + left).saturating_sub(m.soc.cycles)));
+        assert_eq!(m.soc.cycles - before, left);
+        left = 0;
+        pace.run_with(&mut m, 1000.0, now, |_| Some(left));
+        assert_eq!(m.soc.cycles - before, 5 * SLICE / 2);
     }
 }
 

@@ -176,6 +176,7 @@ impl Soc {
         self.verbose = old.verbose;
         self.dsp.log = old.dsp.log;
         self.dsp.network = old.dsp.network.restarted();
+        self.dsp.outside = old.dsp.outside.map(Outside::restarted);
         self.mmc.verbose = old.mmc.verbose;
         self.mmc.insert(old.mmc.card);
         self.simif.verbose = old.simif.verbose;
