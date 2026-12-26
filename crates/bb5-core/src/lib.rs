@@ -12,5 +12,6 @@ pub mod pm;
 pub mod sim;
 pub mod soc;
 pub mod state;
+pub mod text;
 
 pub use machine::{Machine, Stop};

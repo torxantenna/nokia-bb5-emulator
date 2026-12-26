@@ -245,7 +245,7 @@ impl Dsp {
             self.vibrating = bytes[3] == AUDIO && on != 0 && i16::from_be_bytes([high, low]) > 0;
         }
         match bytes[..] {
-            [_, _, _, network::CALLS | network::NETWORK, ..] => {
+            [_, _, _, network::CALLS | network::NETWORK | network::TEXTS, ..] => {
                 self.network.show(now, true, &bytes);
                 let answers = self.network.receive(&bytes, now);
                 self.tell(answers, now);
