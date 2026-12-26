@@ -1,6 +1,7 @@
 //! Headless runner: boots the firmware, prints its trace output and reports what is unmodelled.
 
 use bb5_core::controls::Key;
+use bb5_core::microphone::Clip;
 use bb5_core::network::{Fate, Message, Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::lcd::Panel;
@@ -19,7 +20,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
                    [--calls ADDR,...] [--call-range LOW-HIGH] [--call-memory] [--after SECONDS] [--watch PHYSICAL,...] [--until-color RRGGBB]
                    [--pin NUMBER=LEVEL[@SECONDS]]... [--power SECONDS]
-                   [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
+                   [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--microphone FILE.wav] [--profile]
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
                    [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
@@ -34,6 +35,7 @@ bb5 card works on card images; --card puts one in the phone, and what the phone 
 --network names the pretend mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
+--microphone plays a WAV file to the phone each time it records; without it, the microphone hears silence.
 --camera shows the phone's camera a JPEG or PNG file; without it, the camera sees a drawn landscape.
 A new phone has the computer's date and time; --clock gives another, as YYYY-MM-DD HH:MM in quotes, or none for the firmware's own.
 A phone started here has a new SIM, forgotten afterwards; --sim uses and updates one in a file, --no-sim leaves the slot empty.
@@ -243,6 +245,7 @@ fn run() -> Result<(), String> {
     let (mut card_log, mut sim_log, mut no_sim, mut sim) = (false, false, false, None);
     let mut camera = None;
     let mut camera_log = false;
+    let mut microphone = None;
     let mut network_log = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
@@ -357,6 +360,11 @@ fn run() -> Result<(), String> {
             "--camera" => camera = Some(bb5_photo::open(value()?.as_ref())?),
             "--camera-log" => camera_log = true,
             "--sound" => sound = Some(value()?),
+            "--microphone" => {
+                let path = value()?;
+                let file = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+                microphone = Some(Clip::from_wav(&file).map_err(|e| format!("{path}: {e}"))?);
+            }
             "--stuck" => stuck = Some(value()?.replace('_', "").parse::<u64>().map_err(|_| "bad count")?),
             "--screens" => screens = Some(value()?),
             "--quiet" => quiet = true,
@@ -459,10 +467,13 @@ fn run() -> Result<(), String> {
         let to_input = inputs.peek().map_or(u64::MAX, |i| i.0 - m.soc.cycles);
         // Off a round number, to not run in step with the firmware's own timers.
         let resolution = if profile.is_some() && m.soc.cycles >= after { 96_137 } else { u64::MAX };
-        let slice = left.min(resolution).min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 });
+        let slice = left.min(resolution).min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 }).min(if microphone.is_some() { CPU_HZ / 100 } else { u64::MAX });
         let changes = m.soc.lcd.panels[0].changes;
         let before: std::collections::BTreeMap<u32, u64> = m.soc.unmodelled.iter().map(|(a, t)| (*a, t.reads)).collect();
         let stop = m.run(slice);
+        if let Some(clip) = &mut microphone {
+            clip.play(&mut m.soc);
+        }
         if sound.is_some() {
             heard.extend(m.soc.take_sound());
         }

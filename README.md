@@ -5,10 +5,10 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
-card with contacts, messages and PIN, the camera, a made-up network with signal, a name, texts and calls without speech, and
+card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts and calls without speech, and
 saving the phone.
 
-**Does not:** internet, picture messages, speech in calls, microphone, Bluetooth, USB, video recording. The DSP, the radio and the boot
+**Does not:** internet, picture messages, speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -149,6 +149,19 @@ On the phone it is under Menu, My Stuff, Multimedia, Camera. It sees a drawn lan
 
 The up and down keys zoom, except at the largest picture size. **Do not record video:** the phone never finishes the
 recording, and only a restart gets it out.
+
+## Microphone
+
+On the phone the voice recorder is under Menu, My Stuff, Multimedia, Voice recorder. The phone's own software compresses the
+sound, saves it and plays it. The microphone hears silence until you give it something:
+
+- In the browser, **Use microphone** or **Play a file to it**. The browser asks for permission first, and offers a microphone
+  only to pages opened from `localhost` or over HTTPS. The sound stays in the page and reaches the phone only while it records.
+- On the desktop, Ctrl+U switches your computer's microphone on and off; it is opened only while the phone records. To play a WAV
+  file instead, start with `--microphone FILE.wav`.
+
+A file starts from its beginning each time the phone records. During a call the recorder also works, but calls have no
+speech, so it records only you.
 
 ## Speed
 

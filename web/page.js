@@ -45,14 +45,15 @@ const handle = {
   },
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
-    $('tools').hidden = $('battery').hidden = $('network').hidden = $('camera').hidden = $('card').hidden = $('sim').hidden = false;
+    $('tools').hidden = $('battery').hidden = $('network').hidden = $('camera').hidden = $('microphone').hidden = $('card').hidden = $('sim').hidden = false;
     say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; it is ready in about 45 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
     const { width, height } = screens[display].canvas;
     screens[display].putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), 0, 0);
   },
-  looks({ screen, keypad, vibrating, charger, battery, camera }) {
+  looks({ screen, keypad, vibrating, charger, battery, camera, microphone }) {
+    $('microphone').classList.toggle('listening', microphone);
     looking = camera;
     $('battery-state').textContent = `${battery} %${charger ? ', charger plugged in' : ''}`;
     if (!sliding) $('battery-level').value = battery;
@@ -256,6 +257,56 @@ $('webcam').onclick = async () => {
     }, 66);
   } catch (error) {
     say(`No webcam: ${error.message}.`);
+  }
+};
+// What the phone's microphone hears. The worker passes sound on only while the phone records.
+let hearing = null;
+function hear(message, silence = false) {
+  hearing?.stream.getTracks().forEach(track => track.stop());
+  hearing?.context.close();
+  hearing = null;
+  $('use-microphone').hidden = false;
+  $('silence').hidden = silence;
+  $('microphone-state').textContent = message;
+}
+$('silence').onclick = () => {
+  hear('The phone\'s microphone hears silence.', true);
+  send('clip');
+};
+$('microphone-file').onchange = async ({ target }) => {
+  const [file] = target.files;
+  target.value = '';
+  if (!file) return;
+  try {
+    // Decoding brings the sound to 48 kHz as well.
+    const sound = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await file.arrayBuffer());
+    const samples = new Float32Array(sound.length);
+    for (let i = 0; i < sound.numberOfChannels; i++) sound.getChannelData(i).forEach((v, at) => { samples[at] += v / sound.numberOfChannels; });
+    hear(`The phone's microphone hears ${file.name} when it records.`);
+    send('clip', { samples: samples.buffer }, [samples.buffer]);
+  } catch {
+    say(`${file.name} is not a sound this browser can play.`);
+  }
+};
+$('use-microphone').onclick = async () => {
+  let stream;
+  try {
+    if (!navigator.mediaDevices) throw Error('the browser allows it only for pages from this computer or over HTTPS');
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const context = new AudioContext();
+    await context.audioWorklet.addModule('sound.js');
+    const node = new AudioWorkletNode(context, 'listener', { numberOfOutputs: 0 });
+    const { port1, port2 } = new MessageChannel();
+    node.port.postMessage({ port: port1 }, [port1]);
+    context.createMediaStreamSource(stream).connect(node);
+    hear('The phone\'s microphone hears what yours hears when it records.');
+    hearing = { stream, context, node };
+    $('use-microphone').hidden = true;
+    stream.getAudioTracks()[0].onended = () => hearing?.stream === stream && $('silence').click();
+    send('listen', { port: port2, rate: context.sampleRate }, [port2]);
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop());
+    say(`No microphone: ${error.message}.`);
   }
 };
 $('contact').onsubmit = event => {

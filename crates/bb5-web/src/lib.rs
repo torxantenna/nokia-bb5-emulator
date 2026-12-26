@@ -5,10 +5,12 @@
 
 use bb5_core::controls::CONTROLS;
 use bb5_core::frontend::{self, describe, Line, Looks, Pace, Resumed, Slots};
+use bb5_core::microphone::{Clip, Converter};
 use bb5_core::network::{Message, Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::scene::Picture;
 use bb5_core::soc::sd::Card;
+use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use std::cell::RefCell;
@@ -25,6 +27,9 @@ struct Module {
     arriving: Option<Card>,
     /// Pieces handed out for storage by the last `card_changes`.
     storing: BTreeSet<u32>,
+    /// What the microphone hears: a recording, or else what the page sends.
+    clip: Option<Clip>,
+    converter: Converter,
 }
 
 impl Module {
@@ -140,6 +145,9 @@ pub extern "C" fn run(limit: f64) -> u32 {
     with(|m| match &mut m.machine {
         Some(machine) => {
             let stop = m.pace.run(machine, limit, now);
+            if let Some(clip) = &mut m.clip {
+                clip.play(&mut machine.soc);
+            }
             report(&mut m.output, stop)
         }
         None => 0,
@@ -173,7 +181,17 @@ pub extern "C" fn switch_on() -> u32 {
 pub extern "C" fn run_exactly(cycles: f64) -> u32 {
     with(|m| match &mut m.machine {
         Some(machine) => {
-            let stop = machine.run(cycles as u64);
+            let mut left = cycles as u64;
+            let mut stop = Stop::Budget;
+            while left > 0 && stop == Stop::Budget {
+                // A recording has to keep up with the phone.
+                let slice = if m.clip.is_some() { left.min(CPU_HZ / 100) } else { left };
+                stop = machine.run(slice);
+                left -= slice;
+                if let Some(clip) = &mut m.clip {
+                    clip.play(&mut machine.soc);
+                }
+            }
             report(&mut m.output, stop)
         }
         None => 0,
@@ -236,12 +254,13 @@ pub extern "C" fn picture(display: usize) -> f64 {
 }
 
 /// How bright to show the displays in percent, plus 256 with the keypad lit, 512 while vibrating and 1024
-/// with a charger plugged in, 2048 while the phone looks through its camera, and from bit 16 what is left in the battery, in percent.
+/// with a charger plugged in, 2048 while the phone looks through its camera, 4096 while it listens to its microphone, and
+/// from bit 16 what is left in the battery, in percent.
 #[no_mangle]
 pub extern "C" fn looks() -> u32 {
     with(|m| {
         let looks = m.machine.as_ref().map(Looks::of);
-        looks.map_or(100, |l| l.screen as u32 | (l.keypad as u32) << 8 | (l.vibrating as u32) << 9 | (l.charger as u32) << 10 | (l.camera as u32) << 11 | (l.battery as u32) << 16)
+        looks.map_or(100, |l| l.screen as u32 | (l.keypad as u32) << 8 | (l.vibrating as u32) << 9 | (l.charger as u32) << 10 | (l.camera as u32) << 11 | (l.microphone as u32) << 12 | (l.battery as u32) << 16)
     })
 }
 
@@ -387,6 +406,38 @@ pub extern "C" fn sound() {
         let Some(machine) = &mut m.machine else { return };
         m.output = machine.soc.take_sound().iter().flatten().flat_map(|s| s.to_le_bytes()).collect();
     })
+}
+
+/// Let the microphone hear a recording each time the phone listens, or no longer if it is empty.
+///
+/// # Safety
+/// See `take`; the samples are mono, 32-bit floats at 48 kHz.
+#[no_mangle]
+pub unsafe extern "C" fn play_to_microphone(at: *mut u8, length: usize) {
+    let samples = floats(&take(at, length)).map(|v| (v * 32768.0) as i16).collect::<Vec<_>>();
+    with(|m| {
+        m.clip = (!samples.is_empty()).then(|| Clip::new(samples));
+        m.converter = Converter::default();
+    })
+}
+
+/// What the microphone heard since the last call.
+///
+/// # Safety
+/// See `take`; the samples are mono, 32-bit floats.
+#[no_mangle]
+pub unsafe extern "C" fn hear(at: *mut u8, length: usize, rate: u32) {
+    let bytes = take(at, length);
+    with(|m| {
+        if let (Some(machine), None) = (&mut m.machine, &m.clip) {
+            let sound = m.converter.convert(floats(&bytes), rate);
+            machine.soc.hear(&sound);
+        }
+    })
+}
+
+fn floats(bytes: &[u8]) -> impl Iterator<Item = f32> + '_ {
+    bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 /// Put new trace messages in the output, a line each.

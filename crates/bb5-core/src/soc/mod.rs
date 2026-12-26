@@ -192,6 +192,16 @@ impl Soc {
         self.dsp.take_sound(self.cycles)
     }
 
+    /// The phone listens to its microphone.
+    pub fn recording(&self) -> bool {
+        self.dsp.recording(self.cycles)
+    }
+
+    /// What the microphone heard since the last call: 48 kHz, mono. Without calls it hears silence.
+    pub fn hear(&mut self, sound: &[i16]) {
+        self.dsp.hear(sound, self.cycles);
+    }
+
     fn touch(&mut self, pa: u32) -> &mut Touch {
         let pc = self.pc;
         let t = self.unmodelled.entry(pa & !3).or_insert(Touch { first_pc: pc, ..Default::default() });

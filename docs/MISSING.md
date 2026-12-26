@@ -51,7 +51,7 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), f0 (03), ed (03, 86, 87), fd (25, 26) | None is sent. No harm seen so far |
 | Radio: GSM and WCDMA | None. A stand-in for the firmware's network and call servers gives it coverage and calls; see "The pretend network" below |
 | Sound | Music and tones play. The MCU decodes and mixes music itself, so the DSP's program is not needed for it. Ring sizes, block lengths and the loudness of tones are ours. Loudspeaker, earpiece and headset are not told apart, and the phone's own amplifier and equalizer settings are ignored |
-| Microphone | Recording works, and records silence. See the [study](speech-study.md) |
+| Microphone | The voice recorder records a sound file or the computer's microphone; without either, silence. Its loudness is ours, and the phone's own settings for gain and echo are ignored |
 | Speech codecs, echo control | None |
 
 ## Devices not modelled
@@ -144,6 +144,7 @@ keeps a record that is still there after a restart.
 
 - Sound by ear. A song played by the phone was compared with another decoder's output, and key tones with the
   standard's frequencies; nobody has listened to it yet.
+- A real microphone. The browser was tried with a pretend one, the desktop version with a file only.
 - Sound on a real device: the desktop version was tried with a virtual one.
 - The desktop version on Windows and macOS.
 - Other Java programs than our own test program and the ones in the firmware.

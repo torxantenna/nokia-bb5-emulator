@@ -215,6 +215,74 @@ const pixels = page => page.evaluate(() => {
     await page.screenshot({ path: path.join(out, 'webcam.png') });
     await page.click('#landscape');
     check(await page.isVisible('#webcam'), 'which can be turned off again');
+    // The voice recorder, first with a file: a tone of 1 kHz.
+    at = (await exact(0)).cycles;
+    await tap('Escape');
+    await tap('Escape', 3);
+    for (const key of ['Enter', 'ArrowDown', 'ArrowLeft', 'Enter', 'ArrowDown', 'ArrowDown', 'Enter', 'ArrowDown', 'ArrowDown', 'ArrowDown']) await tap(key);
+    await tap('Enter', 3);
+    const listening = () => page.evaluate(() => document.getElementById('microphone').classList.contains('listening'));
+    const tone = path.join(out, 'tone.wav');
+    const wave = Buffer.alloc(44 + 48000 * 8 * 2);
+    wave.write('RIFF');
+    wave.writeUInt32LE(wave.length - 8, 4);
+    wave.write('WAVEfmt ', 8);
+    [[16, 4], [1, 2], [1, 2], [48000, 4], [96000, 4], [2, 2], [16, 2]].reduce((to, [value, size]) => wave.writeUIntLE(value, to, size), 16);
+    wave.write('data', 36);
+    wave.writeUInt32LE(wave.length - 44, 40);
+    for (let i = 0; i < 48000 * 8; i++) wave.writeInt16LE(12000 * Math.sin(i * Math.PI / 24), 44 + i * 2);
+    fs.writeFileSync(tone, wave);
+    await page.setInputFiles('#microphone-file', tone);
+    await page.waitForFunction(() => document.getElementById('microphone-state').textContent.includes('tone.wav'));
+    check(!await listening(), 'the phone does not listen before it records');
+    // From here on the test gets the sound, in place of the page's loudspeaker.
+    await page.evaluate(() => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = ({ data }) => window.heard?.push(Array.from(new Int16Array(data), v => v / 32768));
+      send('speaker', { port: port2 }, [port2]);
+    });
+    // How loud the phone plays its last recording, and how much of that is the tone.
+    const played = async () => {
+      await tap('q');
+      await page.waitForTimeout(200);
+      await page.evaluate(() => { window.heard = []; });
+      await tap('Enter', 5);
+      await page.waitForTimeout(200);
+      return page.evaluate(() => {
+        const sound = window.heard.flat().filter((_, i) => i % 2 === 0).slice(48000 * 1.5, 48000 * 3.5);
+        let x = 0, y = 0, all = 0;
+        sound.forEach((v, i) => {
+          x += v * Math.cos(i * Math.PI / 24);
+          y += v * Math.sin(i * Math.PI / 24);
+          all += v * v;
+        });
+        return { loud: Math.sqrt(all / sound.length), tone: 2 * (x * x + y * y) / sound.length / all };
+      });
+    };
+    await tap('Enter', 4);
+    check(await listening(), 'the voice recorder listens');
+    await page.screenshot({ path: path.join(out, 'recording.png') });
+    await tap('Enter', 3);
+    check(!await listening(), 'until it is stopped');
+    const file = await played();
+    check(file.tone > 0.9, `and the phone plays the tone it recorded (${JSON.stringify(file)})`);
+    // Chromium's pretend microphone beeps once a second; it needs the phone to run by the clock.
+    await tap('e');
+    await tap('e', 3);
+    await page.click('#use-microphone');
+    await page.waitForFunction(() => document.getElementById('microphone-state').textContent.includes('yours'));
+    await page.evaluate(() => document.activeElement.blur());
+    await tap('Enter', 0.5);
+    await page.evaluate(() => send('resume'));
+    await page.waitForTimeout(5000);
+    at = (await exact(0)).cycles;
+    check(await listening(), 'the voice recorder listens again');
+    await tap('Enter', 3);
+    const beeps = await played();
+    check(beeps.loud > 0.003 && beeps.tone < 0.9, `and what a microphone hears (${JSON.stringify(beeps)})`);
+    await page.locator('#microphone').screenshot({ path: path.join(out, 'microphone.png') });
+    await page.click('#silence');
+    check(await page.isVisible('#use-microphone') && await page.isHidden('#silence'), 'which can be turned off again');
     // The Restart button keeps the flash and starts at the beginning.
     await page.click('#restart');
     await status('The phone is on');

@@ -14,8 +14,7 @@ the running phone; nothing here is built yet. [network-study.md](network-study.m
 | Ringing tone while the other end rings | The phone plays none, so it expects the network's. We would make it |
 | Firmware 03.31 | Announces volume and loudspeaker in the same way. The rest was tried with 03.43 only |
 
-Not tried: a headset, two calls, voice commands, and the voice recorder outside a call. The recorder shows the same screen, so it
-probably needs nothing more. No microphone of a computer was used, and nothing was judged by ear.
+Not tried: a headset, two calls and voice commands. The voice recorder outside a call was built since, and needs nothing more. No microphone of a computer was used, and nothing was judged by ear.
 
 ## The audio server
 
@@ -36,8 +35,8 @@ Resource 0x0b, object 0x47 in both versions. Offsets as in the network study; `1
 ## Recording
 
 The engine sends 0x32 (configure), 0x3b (connect) and 0x3f for ring 3, then 0x36 for four blocks of 20 ms every 80 ms. The
-samples are 16 bits, mono, at 8 kHz, as `audio.rs` assumed. Our blocks come 0.2 to 0.3 ms late each time, because the
-next ones are timed from the engine's request and not from the end of the last ones. In a long recording this adds up to about 3 ms a second.
+samples are 16 bits, mono, at 8 kHz, as `audio.rs` assumed. Blocks were 0.2 to 0.3 ms late
+each time, as they were timed from the engine's request; they now follow the end of the last ones.
 
 ## Decision
 

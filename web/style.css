@@ -63,3 +63,4 @@ h3 { font-size: 14px; margin: 16px 0 4px; }
 details { margin-top: 28px; }
 summary { cursor: pointer; }
 pre { height: 220px; overflow: auto; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#microphone.listening #microphone-state::before { content: "● "; color: #c33; }

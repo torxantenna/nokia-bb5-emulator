@@ -6,7 +6,6 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Microphone | The voice recorder hears your computer's microphone or a sound file | Medium, low risk |
 | A small GSM network below the phone's software | Calls, texts and coverage through the phone's own GSM software, which today is [replaced](MISSING.md). In both versions | Medium to large. The risky part has been [tried and works](radio-study.md) |
 | A bridge to Osmocom, on the desktop | Several emulated phones that call and text each other through a real network's software | Small after the one above; needs Linux |
 | Internet | The phone's browser, picture messages | Large, not studied |
@@ -37,4 +36,5 @@ What could be added next, in the suggested order. Nothing here is started or pro
 - Lights and vibration: the screen dims, the keypad glows and the phone shakes
 - Battery and charger: set the level, plug the charger in, and the phone charges, warns and switches itself off
 - Camera: photos and zoom, of a drawn landscape, a picture of yours or, in the browser, your webcam
+- Microphone: the voice recorder hears your computer's microphone or a sound file
 - Pretend network: signal bars, a name, texts, and calls without speech, in both directions

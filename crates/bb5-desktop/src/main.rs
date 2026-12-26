@@ -13,11 +13,21 @@ mod sound {
         }
         pub fn push(&self, _: &[[i16; 2]]) {}
     }
+    pub struct Microphone;
+    impl Microphone {
+        pub fn open() -> Result<Microphone, String> {
+            Err("built without sound".into())
+        }
+        pub fn take(&mut self) -> Vec<i16> {
+            Vec::new()
+        }
+    }
 }
 mod terminal;
 
 use bb5_core::controls::{Key, CONTROLS};
 use bb5_core::frontend::{describe, local_time, restart_with, resume, switch_on, Line, Pace, Slots};
+use bb5_core::microphone::Clip;
 use bb5_core::network::Settings;
 use bb5_core::sim::Sim;
 use bb5_core::soc::sd::Card;
@@ -38,7 +48,8 @@ use winit::keyboard::{Key as Pressed, NamedKey};
 use winit::window::{Window, WindowId};
 
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
-                   [--camera PICTURE] [--network NAME[:STRENGTH] | --network none] [--caller NUMBER]
+                   [--camera PICTURE] [--microphone FILE.wav] 
+                   [--network NAME[:STRENGTH] | --network none] [--caller NUMBER]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
@@ -53,6 +64,10 @@ and changes them. The SIM's PIN is 0000, and not asked for.
 The phone's camera sees a drawn landscape, or the JPEG or PNG file given with --camera. Press Ctrl+K
 and drop a picture on the window to show it another; Ctrl+K again brings the landscape back.
 
+The phone's microphone hears silence. Ctrl+U lets it hear the computer's microphone, which is in use only
+while the phone records, and again nothing. With --microphone it hears a WAV file, from its start at each
+recording.
+
 The phone has a made-up network, named Emulator until --network names it otherwise, with a signal
 strength in percent, or takes it away. The window's title shows calls. When you call from the phone,
 Ctrl+A answers at the other end, Ctrl+B is busy there and Ctrl+H hangs up. Ctrl+L calls the phone, from
@@ -64,7 +79,7 @@ text 5551234 Words, or with a name in quotes: text \"My Bank\" Words.
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
       Ctrl+I SIM card out or in | Ctrl+P charger in or out | Ctrl+up, down: battery fuller, emptier
-      Ctrl+K picture for the camera | Ctrl+N network off or on
+      Ctrl+K picture for the camera | Ctrl+U microphone on or off | Ctrl+N network off or on
       Ctrl+L call the phone | Ctrl+A answer, Ctrl+B busy, Ctrl+H hang up at the other end";
 
 const BUSY: &str = "There is a call already.";
@@ -100,6 +115,7 @@ struct Wishes {
     sim: Option<PathBuf>,
     no_sim: bool,
     camera: Option<PathBuf>,
+    microphone: Option<PathBuf>,
     network: Option<Settings>,
 }
 
@@ -275,6 +291,14 @@ fn copy(card: &mut Card, file: &Path) -> Result<(), String> {
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
+/// What the phone's microphone hears.
+enum Hearing {
+    Nothing,
+    File(Clip),
+    /// The computer's microphone, open while the phone listens.
+    Computer(Option<sound::Microphone>),
+}
+
 struct App {
     open: Option<PathBuf>,
     new: bool,
@@ -302,6 +326,7 @@ struct App {
     mouse: (f64, f64),
     ctrl: bool,
     sound: Option<sound::Sound>,
+    hearing: Hearing,
     began: Instant,
 }
 
@@ -309,6 +334,7 @@ impl App {
     fn open(&mut self, firmware: &Path, new: bool) {
         self.close();
         let camera = self.wishes.camera.take();
+        let microphone = self.wishes.microphone.take();
         match Phone::open(firmware, new, std::mem::take(&mut self.wishes)) {
             Ok((phone, note)) => {
                 self.teller = terminal::Teller::new(&phone.machine.soc.dsp.network);
@@ -316,6 +342,13 @@ impl App {
                 self.message = note;
                 if let Some(picture) = camera {
                     self.show(&picture);
+                }
+                if let Some(file) = microphone {
+                    let clip = std::fs::read(&file).map_err(|e| e.to_string()).and_then(|f| Clip::from_wav(&f).map_err(String::from));
+                    match clip {
+                        Ok(clip) => self.hearing = Hearing::File(clip),
+                        Err(e) => self.message = format!("{}: {e}", file.display()),
+                    }
                 }
             }
             Err(e) => self.message = e,
@@ -337,6 +370,32 @@ impl App {
             }
             Err(e) => e,
         };
+    }
+
+    /// Let the phone hear, now that it has run a little.
+    fn hear(&mut self) {
+        let Some(phone) = &mut self.phone else { return };
+        let soc = &mut phone.machine.soc;
+        match &mut self.hearing {
+            Hearing::Nothing => {}
+            Hearing::File(clip) => clip.play(soc),
+            Hearing::Computer(open) if soc.recording() => {
+                if open.is_none() {
+                    match sound::Microphone::open() {
+                        Ok(microphone) => *open = Some(microphone),
+                        Err(e) => {
+                            self.message = format!("No microphone: {e}.");
+                            self.hearing = Hearing::Nothing;
+                            return;
+                        }
+                    }
+                }
+                if let Some(microphone) = open {
+                    soc.hear(&microphone.take());
+                }
+            }
+            Hearing::Computer(open) => *open = None,
+        }
     }
 
     /// A zip is firmware; anything else goes on the cards, once there is a phone.
@@ -508,6 +567,12 @@ impl ApplicationHandler for App {
                         phone.machine.soc.show_camera(None);
                         self.message = if self.showing { "Drop a picture here for the camera to see." } else { "The camera sees a landscape." }.into();
                     }
+                } else if self.ctrl && down && event.logical_key == Pressed::Character("u".into()) {
+                    if !event.repeat {
+                        let on = matches!(self.hearing, Hearing::Nothing);
+                        self.hearing = if on { Hearing::Computer(None) } else { Hearing::Nothing };
+                        self.message = if on { "The phone hears your microphone when it records." } else { "The phone's microphone hears nothing." }.into();
+                    }
                 } else if self.ctrl && down && event.logical_key == Pressed::Character("p".into()) {
                     if let (Some(phone), false) = (&mut self.phone, event.repeat) {
                         let soc = &mut phone.machine.soc;
@@ -563,6 +628,7 @@ impl ApplicationHandler for App {
                 self.message.clear();
             }
         }
+        self.hear();
         let mut message = &self.message;
         let stopped;
         if let Some(phone) = &mut self.phone {
@@ -617,10 +683,11 @@ fn main() {
         match arg.to_str() {
             Some("--new") => new = true,
             Some("--no-sim") => wishes.no_sim = true,
-            Some(what @ ("--card" | "--sim" | "--camera")) => {
+            Some(what @ ("--card" | "--sim" | "--camera" | "--microphone")) => {
                 let to = match what {
                     "--sim" => &mut wishes.sim,
                     "--card" => &mut wishes.card,
+                    "--microphone" => &mut wishes.microphone,
                     _ => &mut wishes.camera,
                 };
                 *to = args.next().map(PathBuf::from);
@@ -670,6 +737,7 @@ fn main() {
         mouse: (0.0, 0.0),
         ctrl: false,
         sound: open_sound(),
+        hearing: Hearing::Nothing,
         began: Instant::now(),
     };
     if let Err(e) = EventLoop::new().and_then(|events| events.run_app(&mut app)) {

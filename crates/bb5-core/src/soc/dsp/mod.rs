@@ -151,6 +151,16 @@ impl Dsp {
         self.audio.take(now)
     }
 
+    /// The phone listens to its microphone.
+    pub fn recording(&self, now: u64) -> bool {
+        self.link == Link::Up && self.audio.recording(now)
+    }
+
+    /// What the microphone heard since the last call: 48 kHz, mono.
+    pub fn hear(&mut self, sound: &[i16], now: u64) {
+        self.audio.hear(sound, now);
+    }
+
     pub fn acknowledge(&mut self, bits: u32) {
         self.ringing &= !bits;
     }
@@ -185,6 +195,7 @@ impl Dsp {
                     let news = self.network.step(now);
                     self.tell(news, now);
                 }
+                self.audio.record(now, sdram, self.pool.0);
                 let (ready, later) = std::mem::take(&mut self.later).into_iter().partition(|(at, _)| *at <= now);
                 self.later = later;
                 for (_, bytes) in ready {

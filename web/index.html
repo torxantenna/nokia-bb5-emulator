@@ -74,6 +74,16 @@
       </div>
       <p class="small">On the phone: Menu, My Stuff, Multimedia, Camera. Pictures stay in this browser. The browser asks before it lets this page use your webcam. The phone can take photos; it cannot finish a video recording.</p>
     </div>
+    <div id="microphone" hidden>
+      <h2>Microphone</h2>
+      <p id="microphone-state">The phone's microphone hears silence.</p>
+      <div class="buttons">
+        <label class="open">Play a file to it<input id="microphone-file" type="file" accept="audio/*"></label>
+        <button id="use-microphone">Use microphone</button>
+        <button id="silence" hidden>Silence</button>
+      </div>
+      <p class="small">On the phone: Menu, My Stuff, Multimedia, Voice recorder. A file is played from its start each time the phone records. Sound stays in this browser, which asks before it lets this page use your microphone. The recorder also works during a call, but there is no speech to record then except yours.</p>
+    </div>
     <div id="sim" hidden>
       <h2>SIM card</h2>
       <p id="sim-state"></p>
