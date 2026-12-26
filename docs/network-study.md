@@ -118,4 +118,4 @@ messaging program the message below. That message alone is enough, so the stand-
 
 ## What more would take
 
-**Speech in calls, and internet.** Large, and not studied.
+**Speech in calls** has [a study of its own](speech-study.md). **Internet** is large, and not studied.

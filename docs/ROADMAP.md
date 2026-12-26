@@ -6,7 +6,8 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Speech in calls, internet | More from the pretend network | Large, not studied. See the [study](network-study.md) |
+| Speech in calls | Hear and talk in calls, with volume, loudspeaker, mute and recording. The microphone also for the voice recorder | Medium, low risk. See the [study](speech-study.md) |
+| Internet | The phone's browser, picture messages | Large, not studied |
 
 ## Later
 
