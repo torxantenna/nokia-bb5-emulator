@@ -14,6 +14,7 @@ mod sound {
         pub fn push(&self, _: &[[i16; 2]]) {}
     }
 }
+mod terminal;
 
 use bb5_core::controls::{Key, CONTROLS};
 use bb5_core::frontend::{describe, local_time, restart_with, resume, switch_on, Line, Pace, Slots};
@@ -23,9 +24,11 @@ use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use picture::{Picture, HEIGHT, WIDTH};
+use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -54,6 +57,9 @@ The phone has a made-up network, named Emulator until --network names it otherwi
 strength in percent, or takes it away. The window's title shows calls. When you call from the phone,
 Ctrl+A answers at the other end, Ctrl+B is busy there and Ctrl+H hangs up. Ctrl+L calls the phone, from
 the number given with --caller or else from a withheld one. No call ever leaves the emulator.
+
+Texts from the phone appear in the terminal this was started from. To text the phone, type there:
+text 5551234 Words, or with a name in quotes: text \"My Bank\" Words.
 
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
@@ -283,6 +289,11 @@ struct App {
     message: String,
     /// The window's title.
     title: String,
+    /// Lines typed in the terminal, and what it was told about texts.
+    terminal: Receiver<String>,
+    teller: terminal::Teller,
+    /// Whom the phone sent a text, until the next key.
+    texted: Option<String>,
     /// Who Ctrl+L calls from.
     caller: String,
     /// Keys held on the keyboard, and the one under the mouse.
@@ -300,6 +311,7 @@ impl App {
         let camera = self.wishes.camera.take();
         match Phone::open(firmware, new, std::mem::take(&mut self.wishes)) {
             Ok((phone, note)) => {
+                self.teller = terminal::Teller::new(&phone.machine.soc.dsp.network);
                 self.phone = Some(phone);
                 self.message = note;
                 if let Some(picture) = camera {
@@ -390,6 +402,31 @@ impl App {
         true
     }
 
+    /// Texts between the terminal and the phone.
+    fn texts(&mut self) {
+        let mut said = Vec::new();
+        for line in self.terminal.try_iter() {
+            let Some(phone) = &mut self.phone else {
+                said.push(terminal::act(&line, None));
+                continue;
+            };
+            phone.machine.soc.with_network(|n, _| {
+                said.push(terminal::act(&line, Some(n)));
+                Vec::new()
+            });
+        }
+        if let Some(phone) = &mut self.phone {
+            let (news, to) = self.teller.tell(&mut phone.machine.soc.dsp.network);
+            said.extend(news);
+            self.texted = to.or(self.texted.take());
+        }
+        let mut out = std::io::stdout();
+        for line in said.iter().filter(|l| !l.is_empty()) {
+            // Nobody may be listening, which is no reason to stop.
+            let _ = writeln!(out, "{line}");
+        }
+    }
+
     fn click(&mut self, down: bool) {
         if let Some(name) = self.clicked.take() {
             self.press(name, false);
@@ -451,6 +488,9 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(m) => self.ctrl = m.state().control_key(),
             WindowEvent::KeyboardInput { event, .. } => {
                 let down = event.state == ElementState::Pressed;
+                if down {
+                    self.texted = None;
+                }
                 if self.ctrl && down && event.logical_key == Pressed::Character("m".into()) {
                     if !event.repeat {
                         self.sound = if self.sound.is_some() { None } else { open_sound() };
@@ -509,8 +549,13 @@ impl ApplicationHandler for App {
         if !self.dropped.is_empty() {
             self.take_dropped();
         }
+        self.texts();
         let line = self.phone.as_ref().filter(|p| !p.crashed).map(|p| Line::of(&p.machine)).filter(|l| l.hang_up);
-        let title = line.map_or("Nokia 6555".into(), |l| format!("Nokia 6555: {}", l.text.trim_end_matches('.')));
+        let title = match (line, &self.texted) {
+            (Some(line), _) => format!("Nokia 6555: {}", line.text.trim_end_matches('.')),
+            (None, Some(to)) => format!("Nokia 6555: Text to {to}"),
+            _ => "Nokia 6555".into(),
+        };
         if let (true, Some((window, _))) = (title != self.title, &self.window) {
             window.set_title(&title);
             self.title = title;
@@ -616,6 +661,9 @@ fn main() {
         picture: Picture::default(),
         message: String::new(),
         title: String::new(),
+        terminal: terminal::listen(),
+        teller: terminal::Teller::default(),
+        texted: None,
         caller,
         held: Vec::new(),
         clicked: None,

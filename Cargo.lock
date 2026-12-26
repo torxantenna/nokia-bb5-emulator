@@ -165,6 +165,7 @@ dependencies = [
  "bb5-photo",
  "cpal",
  "font8x8",
+ "libc",
  "softbuffer",
  "winit",
 ]
