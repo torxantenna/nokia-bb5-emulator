@@ -5,6 +5,7 @@ pub mod contacts;
 pub mod controls;
 pub mod cpu;
 pub mod frontend;
+pub mod gsm;
 pub mod hle;
 pub mod machine;
 pub mod microphone;
