@@ -133,7 +133,7 @@ const pixels = page => page.evaluate(() => {
     const named = await lines(30, 44);
     await page.fill('#ring-number', '+1 555 0100');
     await page.click('#ring button');
-    await exact(at += 96e6 * 2);
+    await exact(at += 96e6 * 5);
     check(await call() === 'Being called by +15550100.' && await page.isHidden('#answer') && await page.isHidden('#ring'), 'the page calls the phone');
     await page.screenshot({ path: path.join(out, 'called.png') });
     await tap('s', 2);
@@ -142,7 +142,7 @@ const pixels = page => page.evaluate(() => {
     await exact(at += 96e6 * 4);
     check(await call() === 'No call.', 'and the page hangs up');
     for (const key of ['5', '5', '5', 's']) await tap(key, 0.6);
-    await exact(at += 96e6 * 2);
+    await exact(at += 96e6 * 5);
     check(await call() === 'Calling 555, where it rings.' && await page.isVisible('#busy'), 'the phone calls the page');
     await page.screenshot({ path: path.join(out, 'calling.png') });
     await page.click('#answer');
@@ -161,14 +161,14 @@ const pixels = page => page.evaluate(() => {
     check((await texts()).length === 0 && await page.inputValue('#text-words') === markup, 'the page says why a text cannot go');
     await page.fill('#text-from', '+1 555 0100');
     await page.click('#text button:not([type])');
-    await exact(at += 96e6 * 5);
+    await exact(at += 96e6 * 12);
     check(String(await texts()) === `|+1 555 0100|${markup}` && !(await page.textContent('#conversation')).includes('Waiting') && await page.locator('#conversation img, #conversation b').count() === 0, 'the phone takes a text');
     await page.screenshot({ path: path.join(out, 'text.png') });
     await page.evaluate(() => document.activeElement.blur());
     for (const key of ['Enter', 'Enter']) await tap(key, 3);
     await page.screenshot({ path: path.join(out, 'reply.png') });
     await tap('4', 2);
-    await tap('Enter', 5);
+    await tap('Enter', 10);
     check((await texts())[1] === 'sent|+15550100|G', `and answers it ${(await texts())[1]}`);
     await page.locator('#network').screenshot({ path: path.join(out, 'texts.png') });
     await tap('Escape', 2);
@@ -178,13 +178,16 @@ const pixels = page => page.evaluate(() => {
     await exact(at += 96e6 * 5);
     check(await call() === 'No coverage.' && await page.isHidden('#network-name') && await lines(30, 44) !== named, 'the network can be switched off');
     await page.click('#network-on');
-    await exact(at += 96e6 * 5);
+    // The phone looks for it now and then.
+    for (let i = 0; i < 12 && await lines(30, 44) !== named; i++) await exact(at += 96e6 * 5);
     check(await lines(30, 44) === named, 'and on again');
     await page.fill('#network-name', 'Test Net');
     await page.press('#network-name', 'Enter');
     await page.fill('#network-strength', '40');
     await page.evaluate(() => document.activeElement.blur());
-    await exact(at += 96e6 * 8);
+    await exact(at += 96e6 * 12);
+    // With its screen dark, the phone shows such news at the next key.
+    await tap('Escape', 3);
     check(await lines(30, 44) !== named, 'and given another name');
     await page.screenshot({ path: path.join(out, 'renamed.png') });
     const flag = path.join(out, 'flag.png');

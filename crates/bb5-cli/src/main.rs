@@ -32,7 +32,7 @@ ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
---network names the pretend mobile network and gives its signal strength in percent, or switches it off.
+--network names the made-up mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
 --microphone plays a WAV file to the phone each time it records; without it, the microphone hears silence.

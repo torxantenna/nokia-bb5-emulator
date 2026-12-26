@@ -72,7 +72,7 @@ impl Looks {
     }
 }
 
-/// What to show of the pretend network, and what the person at the other end of a call can do.
+/// What to show of the made-up network, and what the person at the other end of a call can do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Line {
     /// The network and the call in words.

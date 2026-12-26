@@ -1,10 +1,13 @@
 # A made-up radio: what the study found
 
-The question was where to cut between the phone and a made-up network. Today the cut goes through the phone: [`network.rs`](network-study.md)
-answers in place of the firmware's own call, network and text servers, and the GSM software below them idles.
+**What came of it:** the network recommended here is built, in `crates/bb5-core/src/gsm/` and `soc/dsp/radio.rs`, and the old stand-in is gone.
+"Since the study" at the end says what was learned on the way. The text up to there is as it was written.
+
+The question was where to cut between the phone and a made-up network. At the time the cut went through the phone: [`network.rs`](network-study.md)
+answered in place of the firmware's own call, network and text servers, and the GSM software below them idled.
 This study looked at a cut between that software and the DSP, and at whether an existing GSM network can sit on the other side.
 
-It used temporary code; nothing of it is in the emulator yet. Nothing was transmitted: everything ran inside one computer.
+It used temporary code. Nothing was transmitted: everything ran inside one computer.
 
 ## Results
 
@@ -86,3 +89,28 @@ everything of 3G were not looked at.
    emulated phones could then call and text each other through a real network's software. It needs a Linux computer that runs Osmocom, and an emulator
    that keeps up.
 3. **Speech stays out.** With this cut the call connects properly, but its sound is still made by the DSP's program.
+
+## Since the study
+
+The open points work: the name, calls and texts in both directions with their confirmation, and service codes. With 03.43 and 03.31.
+
+- **The name** comes with the standard message for it (MM INFORMATION, long and short name). The phone takes it at any time while it is on a channel, so
+  to rename the network we page the phone.
+- **Losing the network** has a message of its own, 0x8c. The phone then clears the cell at once and searches again at growing intervals. On a
+  channel of its own it instead counts blocks that could not be read, and ends the call when the cell's limit is reached.
+- **3G** must be answered. Without a network the phone asks for a 3G search, and stops looking for GSM until it hears that there is nothing. The answers go to the object that asked,
+  which is 0x86 in 03.43 and 0x87 in 03.31.
+- **Osmocom's missing confirmation** did not come back on the phone's own clock.
+
+More messages, resource 0xf0 unless noted:
+
+| Message | Direction | Contents |
+|---|---|---|
+| 0x57, 0x58 | from the phone | As 0x55 and 0x56, when searching again |
+| 0x28, 0x29 | from the phone | Asks to keep or leave the time of a cell; answered with 0x91 and 0x92 |
+| 0x80, byte 12 = 1 | to the phone | The block could not be read |
+| 0x8c | to the phone | `00 00 00 00`: the cell is lost |
+| Resource 0xed, 0x5b | from the phone | Search for 3G. `71 00`: nothing found |
+| Resource 0xed, 0x1f | from the phone | Second byte 0: switch 3G off, answered with 0x97. 4: use GSM instead, answered with 0xed |
+
+Their meaning is inferred from the firmware's code and from what the phone does after them.
