@@ -103,6 +103,12 @@ impl Outside {
         self.up.clear();
     }
 
+    /// For a phone that starts again.
+    pub fn restarted(mut self) -> Outside {
+        self.leave();
+        self
+    }
+
     fn note(&self, what: &str) {
         if self.verbose {
             eprintln!("  frame {}: {what}", self.newest.unwrap_or(0));
@@ -209,6 +215,11 @@ impl Outside {
             self.asked.pop_front();
         }
         self.send(frame, (0, 0), Part::Request, &[number]);
+    }
+
+    /// The phone has a channel, and drops requests whose turn has not come.
+    pub fn enough(&mut self) {
+        self.up.retain(|p| p.part != Part::Request || p.frame <= self.at);
     }
 
     /// The phone sends a block.

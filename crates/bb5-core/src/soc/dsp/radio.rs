@@ -163,6 +163,10 @@ impl Radio {
         end(frame.wrapping_sub(self.ahead).min(u64::MAX >> 32))
     }
 
+    pub fn speaking(&self) -> bool {
+        self.tuned == Tuned::Speech
+    }
+
     /// The frame at whose end a block from outside is complete, if that is before the next that matters.
     fn arrives(&self, air: &Air) -> Option<u64> {
         let Air::Outside(o) = air else { return None };
@@ -336,7 +340,8 @@ impl Radio {
             }
             TUNE => {
                 let kinds = contents.get(6..10).unwrap_or_default();
-                let tuned = if kinds.contains(&SPEECH) {
+                // A network with nothing smaller left gives a channel for speech for signalling alone.
+                let tuned = if kinds.contains(&SPEECH) || kinds.contains(&FAST) {
                     Tuned::Speech
                 } else if kinds.contains(&SMALL) {
                     Tuned::Small
@@ -350,6 +355,9 @@ impl Radio {
                     self.next = at + 2;
                 }
                 self.measuring &= tuned != Tuned::Nothing;
+                if let (Air::Outside(o), Tuned::Small | Tuned::Speech) = (air, tuned) {
+                    o.enough();
+                }
                 vec![(self.end(at + 1), message(TUNED, &[b(12) >> 6 & 1, 0, 0, 0]))]
             }
             KEEP_TIME | KEPT_TIME => {
@@ -457,6 +465,13 @@ mod tests {
         assert_eq!(kinds, [21, 43, 86]);
         let gone = r.step(&mut Air::Own(&mut g), None, 11 * CPU_HZ);
         assert_eq!((gone.len(), gone[0][9], r.due(&Air::Own(&mut g))), (1, LOST, None));
+    }
+
+    #[test]
+    fn a_speech_channel_for_signalling() {
+        let (mut r, mut g) = (Radio::default(), Gsm::new(""));
+        ask(&mut r, &mut g, Some(-60), 0, TUNE, &tune([0x2f, FAST, 0, 0]));
+        assert!(r.speaking());
     }
 
     #[test]
