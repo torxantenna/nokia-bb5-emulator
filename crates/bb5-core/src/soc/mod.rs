@@ -25,7 +25,7 @@ pub mod simif;
 pub mod xti;
 
 use crate::cpu::Bus;
-use crate::network::{Message, Network};
+use crate::network::Network;
 use std::collections::BTreeMap;
 
 pub const SDRAM_BASE: u32 = 0x1000_0000;
@@ -384,12 +384,13 @@ impl Soc {
 
     /// Have the mobile network do something. What it tells the phone gets there at once, if the phone
     /// is on; what it tells a phone that is not on is lost.
-    pub fn with_network(&mut self, act: impl FnOnce(&mut Network, u64) -> Vec<Message>) {
-        let messages = act(&mut self.dsp.network, self.cycles);
+    pub fn with_network<T>(&mut self, act: impl FnOnce(&mut Network, u64) -> T) -> T {
+        let done = act(&mut self.dsp.network, self.cycles);
         if self.dsp.up() && !self.cbus.off {
-            self.dsp.tell(messages, self.cycles);
+            self.dsp.stir(self.cycles);
             self.schedule();
         }
+        done
     }
 
     /// Plug a charger in, or pull it out.

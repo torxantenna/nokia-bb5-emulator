@@ -6,7 +6,7 @@
 use bb5_core::controls::CONTROLS;
 use bb5_core::frontend::{self, describe, Line, Looks, Pace, Resumed, Slots};
 use bb5_core::microphone::{Clip, Converter};
-use bb5_core::network::{Message, Network, Settings};
+use bb5_core::network::{Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::scene::Picture;
 use bb5_core::soc::sd::Card;
@@ -49,10 +49,8 @@ impl Module {
         frontend::restart_with(machine, slots);
     }
 
-    fn network(&mut self, act: impl FnOnce(&mut Network, u64) -> Vec<Message>) {
-        if let Some(machine) = &mut self.machine {
-            machine.soc.with_network(act);
-        }
+    fn network<T>(&mut self, act: impl FnOnce(&mut Network, u64) -> T) -> Option<T> {
+        self.machine.as_mut().map(|m| m.soc.with_network(act))
     }
 
     /// 1, or 0 with a message in the output.
@@ -296,7 +294,7 @@ pub extern "C" fn network() -> u32 {
 #[no_mangle]
 pub unsafe extern "C" fn network_set(on: u32, strength: u32, name: *mut u8, length: usize) {
     let name = String::from_utf8_lossy(&take(name, length)).into_owned();
-    with(|m| m.network(|n, now| n.set(Settings { on: on != 0, strength: strength.min(100) as u8, name }, now)));
+    with(|m| m.network(|n, _| n.set(Settings { on: on != 0, strength: strength.min(100) as u8, name })));
 }
 
 /// Call the phone from this number, or from a withheld one if it is empty.
@@ -340,11 +338,7 @@ pub unsafe extern "C" fn text(from: *mut u8, from_length: usize, words: *mut u8,
     let from = String::from_utf8_lossy(&take(from, from_length)).into_owned();
     let words = String::from_utf8_lossy(&take(words, words_length)).into_owned();
     with(|m| {
-        let mut done = Err("There is no phone.");
-        m.network(|n, _| {
-            done = n.text(&from, &words, time as i64);
-            Vec::new()
-        });
+        let done = m.network(|n, _| n.text(&from, &words, time as i64)).unwrap_or(Err("There is no phone."));
         m.result(done.map(|_| Vec::new()).map_err(Into::into))
     })
 }
@@ -352,10 +346,7 @@ pub unsafe extern "C" fn text(from: *mut u8, from_length: usize, words: *mut u8,
 #[no_mangle]
 pub extern "C" fn clear_texts() {
     with(|m| {
-        m.network(|n, _| {
-            n.clear_texts();
-            Vec::new()
-        })
+        m.network(|n, _| n.clear_texts());
     })
 }
 
@@ -364,7 +355,7 @@ pub extern "C" fn clear_texts() {
 pub extern "C" fn far_end(what: u32) {
     with(|m| {
         m.network(|n, now| match what {
-            1 => n.answer(now),
+            1 => n.answer(),
             2 => n.busy(now),
             _ => n.hang_up(now),
         })

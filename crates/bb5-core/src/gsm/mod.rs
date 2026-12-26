@@ -6,6 +6,8 @@ pub mod calls;
 pub mod cell;
 mod link;
 mod mobility;
+mod services;
+mod texts;
 
 use crate::soc::timer::CPU_HZ;
 use crate::state::state;
@@ -67,40 +69,45 @@ pub struct Gsm {
     asked: Option<(u8, u64)>,
     /// When the phone was last called.
     paged: Option<u64>,
+    /// It listens to the cell.
+    listening: bool,
     connection: Option<Connection>,
     call: Option<calls::Call>,
-    /// Log messages to standard error, with this time.
-    pub verbose: bool,
+    pub texts: texts::Texts,
+    /// The time of the last thing that happened.
     now: u64,
+    /// Log messages to standard error.
+    pub verbose: bool,
 }
-state!(Gsm { name, phone, registered, told, asked, paged, connection, call } skip { verbose, now });
+state!(Gsm { name, phone, registered, told, asked, paged, listening, connection, call, texts, now } skip { verbose });
 
 impl Gsm {
     pub fn new(name: &str) -> Gsm {
         Gsm { name: name.into(), ..Default::default() }
     }
 
-    /// The same network for a phone that starts again.
+    /// The same network for a phone that starts again. What waits for it still does.
     pub fn restarted(&self) -> Gsm {
-        Gsm { verbose: self.verbose, ..Gsm::new(&self.name) }
+        Gsm { verbose: self.verbose, texts: self.texts.restarted(), ..Gsm::new(&self.name) }
     }
 
     pub fn rename(&mut self, name: &str) {
         self.name = name.into();
     }
 
-    /// The phone is known here.
-    pub fn registered(&self) -> bool {
-        self.registered
+    /// The phone can be called.
+    pub fn reachable(&self) -> bool {
+        self.registered && (self.listening || self.connection.is_some())
     }
 
     /// The network has something for the phone.
     fn wanted(&self) -> bool {
-        self.told != self.name || self.calling()
+        self.told != self.name || self.calling() || self.texts_wait()
     }
 
     /// A block for all phones that are not busy, in this frame.
     pub fn common(&mut self, frame: u64, now: u64) -> Block {
+        (self.now, self.listening) = (now, true);
         // Our phone listens here, so it has left its channel.
         self.gone();
         if let Some((asked, at)) = self.asked.take_if(|(_, at)| *at + TURN < frame) {
@@ -125,8 +132,11 @@ impl Gsm {
 
     /// The phone has left its channel, and with it any call it knew of.
     fn gone(&mut self) {
-        if self.connection.take().is_some() && !self.calling() {
-            self.call = None;
+        if self.connection.take().is_some() {
+            if !self.calling() {
+                self.call = None;
+            }
+            self.text_failed(self.now);
         }
     }
 
@@ -136,6 +146,7 @@ impl Gsm {
             self.paged = None;
             self.introduce();
             self.call_phone();
+            self.send_text();
         }
     }
 
@@ -145,18 +156,20 @@ impl Gsm {
 
     /// When something happens by itself, whatever the phone does.
     pub fn due(&self) -> Option<u64> {
-        self.call_due()
+        self.call_due().into_iter().chain(self.texts_due()).min()
     }
 
     pub fn step(&mut self, now: u64) {
+        self.now = now;
         self.call_step(now);
+        self.texts_step(now);
     }
 
     /// The phone hears nothing any more, nor is it heard.
     pub fn lost(&mut self) {
         self.gone();
-        self.asked = None;
-        self.paged = None;
+        self.call = None;
+        (self.asked, self.paged, self.listening) = (None, None, false);
     }
 
     fn show(&self, from_phone: bool, message: &[u8]) {
@@ -170,6 +183,13 @@ impl Gsm {
         self.show(false, &message);
         if let Some(c) = &mut self.connection {
             c.main.send(message);
+        }
+    }
+
+    fn say_short(&mut self, message: Vec<u8>) {
+        self.show(false, &message);
+        if let Some(c) = &mut self.connection {
+            c.short.send(message);
         }
     }
 
@@ -203,7 +223,10 @@ impl Gsm {
         let Some(c) = &mut self.connection else { return };
         if c.main.lost || now >= c.heard + SILENCE {
             self.gone();
-        } else if self.call.is_none() && !c.closing && now >= c.until && c.main.quiet() && c.short.quiet() {
+        } else if c.short.lost {
+            c.short = Link::new(3);
+            self.text_failed(now);
+        } else if self.call.is_none() && !self.texts.on_its_way() && !c.closing && now >= c.until && c.main.quiet() && c.short.quiet() {
             c.closing = true;
             self.say(CLOSE.to_vec());
         }
@@ -233,7 +256,9 @@ impl Gsm {
         } else if let Some(c) = &mut self.connection {
             c.heard = now;
             if number == 3 {
-                c.short.receive(frame, room);
+                if let News::Message(message) = c.short.receive(frame, room) {
+                    self.hear(&message, now);
+                }
             }
         }
     }
@@ -246,6 +271,8 @@ impl Gsm {
             (mobility::MOBILITY, _) => self.mobility(message, now),
             (cell::RADIO, PAGED) => self.begin(),
             (cell::RADIO, _) => self.moved(kind, now),
+            (services::SERVICES, _) => self.services(message, now),
+            (texts::TEXTS, _) => self.texts(message, now),
             (calls::CALLS, _) => self.calls(message, now),
             _ => {}
         }
@@ -302,7 +329,9 @@ pub(crate) mod tests {
                     self.net.up(self.way, &cell::filled(&f), self.now);
                 }
                 if let Some(block) = self.net.down(self.way, self.now) {
-                    self.main.take(&block);
+                    if block[0] >> 2 == 0 {
+                        self.main.take(&block);
+                    }
                 }
                 self.now += CPU_HZ / 4;
                 self.net.step(self.now);
@@ -325,19 +354,19 @@ pub(crate) mod tests {
     fn a_phone_registers_and_leaves() {
         let mut p = Phone::new();
         p.register();
-        assert!(p.net.registered());
+        assert!(p.net.registered);
         assert_eq!(p.net.common(200, p.now), cell::page(&[]));
         assert!(p.net.connection.is_none());
         // Switched off.
         p.open(&[&[5, 1, 0x33, 8][..], &CARD].concat());
         assert_eq!(p.talk(4), [CLOSE]);
-        assert!(!p.net.registered());
+        assert!(!p.net.registered);
         // Known by another number, it is asked for the one of its card.
         p.open(&[5, 8, 0x70, 0, 0xf1, 0x10, 0, 9, 0x33, 5, 0xf4, 1, 2, 3, 4]);
         assert_eq!(p.talk(4), [[5, 0x18, 1]]);
         p.main.send(&[&[5, 0x19, 8][..], &CARD].concat(), ROOM);
         assert_eq!(p.talk(20).len(), 4);
-        assert!(p.net.registered());
+        assert!(p.net.registered);
     }
 
     #[test]

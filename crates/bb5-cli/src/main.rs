@@ -2,8 +2,7 @@
 
 use bb5_core::controls::Key;
 use bb5_core::microphone::Clip;
-use bb5_core::gsm::Gsm;
-use bb5_core::network::{Fate, Message, Network, Settings};
+use bb5_core::network::{Fate, Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::lcd::Panel;
 use bb5_core::soc::timer::CPU_HZ;
@@ -25,7 +24,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
                    [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
-                   [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log] [--gsm]
+                   [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
                    [--text NUMBER:WORDS@SECONDS]...
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
@@ -33,7 +32,6 @@ ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
---gsm uses the new network below the phone's own GSM software, which is still being built.
 --network names the pretend mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
@@ -161,7 +159,7 @@ enum Input {
     /// Text the phone, from this number.
     Text(String, String),
     /// The other end of a call does something.
-    Far(fn(&mut Network, u64) -> Vec<Message>),
+    Far(fn(&mut Network, u64)),
     CardOut,
     /// Put a card in: this one, or the one taken out.
     CardIn(Option<bb5_core::soc::sd::Card>),
@@ -249,7 +247,6 @@ fn run() -> Result<(), String> {
     let mut camera_log = false;
     let mut microphone = None;
     let mut network_log = false;
-    let mut gsm = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -322,11 +319,10 @@ fn run() -> Result<(), String> {
                 let ((from, words), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--text NUMBER:WORDS@SECONDS")?;
                 inputs.push((cycles(at)?, Input::Text(from.into(), words.into())));
             }
-            "--answer" => inputs.push((cycles(&value()?)?, Input::Far(Network::answer))),
+            "--answer" => inputs.push((cycles(&value()?)?, Input::Far(|n, _| n.answer()))),
             "--busy" => inputs.push((cycles(&value()?)?, Input::Far(Network::busy))),
             "--hang-up" => inputs.push((cycles(&value()?)?, Input::Far(Network::hang_up))),
             "--network-log" => network_log = true,
-            "--gsm" => gsm = true,
             "--card-out" => inputs.push((cycles(&value()?)?, Input::CardOut)),
             "--card-in" => {
                 let v = value()?;
@@ -418,13 +414,7 @@ fn run() -> Result<(), String> {
     m.soc.simif.verbose = io || sim_log;
     m.soc.i2c.camera.verbose = io || camera_log;
     m.soc.show_camera(camera);
-    m.soc.dsp.network.verbose = io || network_log;
-    if gsm {
-        let network = &mut m.soc.dsp.network;
-        let verbose = network.verbose;
-        network.gsm.get_or_insert(Gsm::new(&network.settings().name)).verbose = verbose;
-        m.router = None;
-    }
+    m.soc.dsp.network.gsm.verbose = io || network_log;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));
@@ -445,15 +435,10 @@ fn run() -> Result<(), String> {
                 Input::Chip(chip, bit) => m.soc.raise_chip_interrupt(chip, bit),
                 Input::Battery(percent) => m.soc.cbus.battery.set_percent(percent),
                 Input::Charger(plugged) => m.soc.set_charger(plugged),
-                Input::Network(settings) => m.soc.with_network(|n, now| n.set(settings, now)),
+                Input::Network(settings) => m.soc.with_network(|n, _| n.set(settings)),
                 Input::Ring(number) => m.soc.with_network(|n, now| n.ring(&number, now)),
                 Input::Text(from, words) => {
-                    let mut done = Ok(());
-                    m.soc.with_network(|n, now| {
-                        done = n.text(&from, &words, time.unwrap_or(0) + (now / CPU_HZ) as i64);
-                        Vec::new()
-                    });
-                    done?;
+                    m.soc.with_network(|n, now| n.text(&from, &words, time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
                 }
                 Input::Far(act) => m.soc.with_network(act),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),

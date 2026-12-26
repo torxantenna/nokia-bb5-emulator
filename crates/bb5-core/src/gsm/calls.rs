@@ -102,7 +102,7 @@ impl Gsm {
                 }
                 let number = match find(message, CALLED) {
                     Some([kind, digits @ ..]) => text::number(*kind, digits),
-                    _ => "Emergency".into(),
+                    _ => "an emergency number".into(),
                 };
                 *call = Some(Call { stage: Stage::Created, number, about: Some(about), ..Default::default() });
                 self.say(vec![about, PROCEEDING]);

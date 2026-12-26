@@ -6,11 +6,11 @@ use super::{CPU_HZ, DEVICE, MCU, MEDIUM};
 use crate::gsm::{cell, Block, Gsm, Way};
 use crate::state::{numbered, state};
 
-/// Phonet resources of the two radios, and the objects that listen to them.
+/// Phonet resources of the two radios, and the object that listens to the first. That of the second
+/// differs between versions of the firmware.
 pub const GSM: u8 = 0xf0;
 pub const WIDEBAND: u8 = 0xed;
 const GSM_OBJECT: u8 = 0x03;
-const WIDEBAND_OBJECT: u8 = 0x86;
 
 /// From the phone: which channel to listen to and send on, a request for a channel, measure the cell,
 /// a block, only keep the time, stop that, look at what is on the air (again), find one of these cells.
@@ -107,9 +107,9 @@ fn message(id: u8, contents: &[u8]) -> Vec<u8> {
     [&[MEDIUM, MCU, DEVICE, GSM, high, low, GSM_OBJECT, 0, 0, id][..], contents].concat()
 }
 
-fn wide_message(contents: &[u8]) -> Vec<u8> {
+fn wide_message(object: u8, contents: &[u8]) -> Vec<u8> {
     let [high, low] = (3 + contents.len() as u16).to_be_bytes();
-    [&[MEDIUM, MCU, DEVICE, WIDEBAND, high, low, WIDEBAND_OBJECT, 0, 0][..], contents].concat()
+    [&[MEDIUM, MCU, DEVICE, WIDEBAND, high, low, object, 0, 0][..], contents].concat()
 }
 
 /// A block whose first frame was this one.
@@ -203,11 +203,6 @@ impl Radio {
         }
     }
 
-    /// Whether a message is for the radio.
-    pub fn takes(message: &[u8]) -> bool {
-        matches!(message.get(3), Some(&(GSM | WIDEBAND)))
-    }
-
     /// A message from the phone, and the answers with the time each comes.
     pub fn receive(&mut self, m: &[u8], gsm: &mut Gsm, level: Option<i8>, now: u64) -> Messages {
         let (Some(&resource), Some(&id)) = (m.get(3), m.get(9)) else { return Vec::new() };
@@ -215,10 +210,10 @@ impl Radio {
         let b = |i: usize| contents.get(i).copied().unwrap_or(0);
         if resource == WIDEBAND {
             return match id {
-                WIDE_LOOK => vec![(now + LOOKING, wide_message(&[WIDE_NOTHING, 0]))],
+                WIDE_LOOK => vec![(now + LOOKING, wide_message(m[7], &[WIDE_NOTHING, 0]))],
                 WIDE_OFF => {
                     let done = if b(1) == FOR_GSM { GSM_INSTEAD } else { WIDE_IS_OFF };
-                    vec![(now + CPU_HZ / 100, wide_message(&[done, 0, 0, 0, 0, 0, 0, 0]))]
+                    vec![(now + CPU_HZ / 100, wide_message(m[7], &[done, 0, 0, 0, 0, 0, 0, 0]))]
                 }
                 _ => Vec::new(),
             };

@@ -89,10 +89,7 @@ pub struct Line {
 impl Line {
     pub fn of(m: &Machine) -> Line {
         let network = &m.soc.dsp.network;
-        let none = |why: &str| Line { text: why.into(), texts: m.router.is_some(), ..Line::default() };
-        if m.router.is_none() {
-            return none("This firmware is not known well enough to give it a network.");
-        }
+        let none = |why: &str| Line { text: why.into(), texts: true, ..Line::default() };
         if m.soc.cbus.off {
             return none("The phone is off.");
         }
@@ -103,8 +100,11 @@ impl Line {
             return none("No coverage.");
         }
         let stage = network.stage();
+        if stage == Stage::None && !network.gsm.reachable() {
+            return none("The phone is looking for its network.");
+        }
         let number = network.number();
-        let who = if number.is_empty() { "a withheld number" } else { &number };
+        let who = if number.is_empty() { "a withheld number" } else { number };
         let calling = !network.incoming() && matches!(stage, Stage::Created | Stage::Proceeding | Stage::RingingThere);
         Line {
             text: match stage {
@@ -117,8 +117,7 @@ impl Line {
             answer: calling,
             busy: calling,
             hang_up: stage != Stage::None,
-            // Not before the phone has started so far as to know of calls.
-            ring: stage == Stage::None && network.servers[0].is_some(),
+            ring: stage == Stage::None,
             texts: true,
         }
     }
