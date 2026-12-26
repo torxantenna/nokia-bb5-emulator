@@ -70,7 +70,7 @@ macro_rules! numbers {
         }
     )* };
 }
-numbers!(u8 u16 u32 u64 i16 i32);
+numbers!(u8 u16 u32 u64 i16 i32 i64);
 
 impl State for usize {
     fn save(&self, out: &mut Vec<u8>) {
@@ -182,10 +182,10 @@ pub fn hash(mut h: u64, bytes: &[u8]) -> u64 {
 pub const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Raise when the saved fields change.
-const MAGIC: &[u8; 8] = b"BB5STA11";
+const MAGIC: &[u8; 8] = b"BB5STA12";
 /// Earlier formats, of which `unpack_flash` still reads the beginning.
-const EARLIER: [&[u8; 8]; 8] =
-    [b"BB5STA03", b"BB5STA04", b"BB5STA05", b"BB5STA06", b"BB5STA07", b"BB5STA08", b"BB5STA09", b"BB5STA10"];
+const EARLIER: [&[u8; 8]; 9] =
+    [b"BB5STA03", b"BB5STA04", b"BB5STA05", b"BB5STA06", b"BB5STA07", b"BB5STA08", b"BB5STA09", b"BB5STA10", b"BB5STA11"];
 const PAGE: usize = 256;
 
 /// Wrap saved fields for storage. Empty pages, most of the RAM, take a byte.

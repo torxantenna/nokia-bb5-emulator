@@ -1,7 +1,7 @@
 //! Headless runner: boots the firmware, prints its trace output and reports what is unmodelled.
 
 use bb5_core::controls::Key;
-use bb5_core::network::{Message, Network, Settings};
+use bb5_core::network::{Fate, Message, Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::lcd::Panel;
 use bb5_core::soc::timer::CPU_HZ;
@@ -24,6 +24,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
                    [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
                    [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
+                   [--text NUMBER:WORDS@SECONDS]...
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
@@ -32,6 +33,7 @@ bb5 card works on card images; --card puts one in the phone, and what the phone 
 --card-out and --card-in move the card while the phone runs, which it does not notice.
 --network names the pretend mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
+--text sends the phone a text; those from the phone are printed at the end.
 --camera shows the phone's camera a JPEG or PNG file; without it, the camera sees a drawn landscape.
 A new phone has the computer's date and time; --clock gives another, as YYYY-MM-DD HH:MM in quotes, or none for the firmware's own.
 A phone started here has a new SIM, forgotten afterwards; --sim uses and updates one in a file, --no-sim leaves the slot empty.
@@ -152,6 +154,8 @@ enum Input {
     Network(Settings),
     /// Call the phone from this number.
     Ring(String),
+    /// Text the phone, from this number.
+    Text(String, String),
     /// The other end of a call does something.
     Far(fn(&mut Network, u64) -> Vec<Message>),
     CardOut,
@@ -307,6 +311,11 @@ fn run() -> Result<(), String> {
                 let (number, at) = v.split_once('@').ok_or("--ring NUMBER@SECONDS")?;
                 inputs.push((cycles(at)?, Input::Ring(number.into())));
             }
+            "--text" => {
+                let v = value()?;
+                let ((from, words), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--text NUMBER:WORDS@SECONDS")?;
+                inputs.push((cycles(at)?, Input::Text(from.into(), words.into())));
+            }
             "--answer" => inputs.push((cycles(&value()?)?, Input::Far(Network::answer))),
             "--busy" => inputs.push((cycles(&value()?)?, Input::Far(Network::busy))),
             "--hang-up" => inputs.push((cycles(&value()?)?, Input::Far(Network::hang_up))),
@@ -420,6 +429,14 @@ fn run() -> Result<(), String> {
                 Input::Charger(plugged) => m.soc.set_charger(plugged),
                 Input::Network(settings) => m.soc.with_network(|n, now| n.set(settings, now)),
                 Input::Ring(number) => m.soc.with_network(|n, now| n.ring(&number, now)),
+                Input::Text(from, words) => {
+                    let mut done = Ok(());
+                    m.soc.with_network(|n, now| {
+                        done = n.text(&from, &words, time.unwrap_or(0) + (now / CPU_HZ) as i64);
+                        Vec::new()
+                    });
+                    done?;
+                }
                 Input::Far(act) => m.soc.with_network(act),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),
                 Input::CardIn(other) => {
@@ -488,6 +505,13 @@ fn run() -> Result<(), String> {
     }
     if let Some(path) = flash_out {
         std::fs::write(path, &m.soc.nor.bytes).map_err(|e| e.to_string())?;
+    }
+    for text in m.soc.dsp.network.texts() {
+        println!("text {} {}{}: {}", if text.sent { "to" } else { "from" }, text.who, match text.fate {
+            Fate::Waiting => " (waiting)",
+            Fate::Lost => " (not delivered)",
+            Fate::Delivered => "",
+        }, text.words);
     }
     let seconds = start.elapsed().as_secs_f64();
     let n = m.cpu.instructions;

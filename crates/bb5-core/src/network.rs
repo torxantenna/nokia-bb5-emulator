@@ -1,18 +1,22 @@
 //! A pretend mobile network. There is no radio: the firmware's parts talk through Phonet messages, and
-//! this takes the place of its network server and, for calls, of its call server. Nothing here reaches
-//! a real network. See `docs/network-study.md` for the messages.
+//! this takes the place of its network server and, for calls and texts, of its call and text servers.
+//! Nothing here reaches a real network. See `docs/network-study.md` for the messages.
 //!
 //! `Hle::route` sends the phone's questions here, across the link to the DSP, and passes the answers on.
 
 use crate::soc::timer::CPU_HZ;
 use crate::state::state;
+use crate::text::{self, Part};
+use std::collections::VecDeque;
 
 /// Phonet resources, and the objects that serve them in 03.43. Another firmware may number them
 /// otherwise, which `Hle::route` makes up for.
 pub const CALLS: u8 = 0x01;
+pub const TEXTS: u8 = 0x02;
 pub const NETWORK: u8 = 0x0a;
 pub const CALL_SERVER: u8 = 0x7c;
 pub const NETWORK_SERVER: u8 = 0x7e;
+pub const TEXT_SERVER: u8 = 0x7f;
 /// The DSP's address, from which the stand-in sends.
 pub const DEVICE: u8 = 0x7c;
 /// Receiver, as device and object, of an announcement. No part of the phone has this address.
@@ -66,6 +70,32 @@ const NOT_ALLOWED: [u8; 2] = [2, 0x11];
 const HUNG_UP: [u8; 2] = [3, 0x10];
 const BUSY: [u8; 2] = [3, 0x11];
 
+/// Text messages.
+const SEND: u8 = 0x02;
+pub const REGISTER: u8 = 0x06;
+const TEXT_NEWS: u8 = 0x08;
+const RECEIVED: u8 = 0x09;
+/// What the phone's messaging program, and nothing else, asks the text server for by itself.
+const PUSH: u8 = 6;
+/// Blocks in text messages.
+const REPORT: u8 = 0x0c;
+const CARRIED: u8 = 0x11;
+const TEXT: u8 = 0x80;
+const CENTRE: u8 = 0x82;
+/// Why a text cannot be sent, as the phone's own server puts it.
+const NO_COVERAGE: u8 = 4;
+/// The message centre on our SIM card, +15550100000, in the network's form.
+const CENTRE_NUMBER: [u8; 8] = [7, 0x91, 0x51, 0x55, 0x10, 0, 0, 0xf0];
+/// How long the phone gets to take in a part of a text, and how often it gets it.
+const PATIENCE: u64 = 30 * CPU_HZ;
+const TRIES: u8 = 2;
+/// From when the phone would take texts until it shows its idle screen, which it leaves half drawn if
+/// a text comes first.
+const SETTLE: u64 = 20 * CPU_HZ;
+/// Texts in the conversation, and on their way to the phone.
+const KEPT: usize = 100;
+const WAITING: usize = 20;
+
 /// Longest number and network name.
 const DIGITS: usize = 20;
 const NAME: usize = 20;
@@ -113,6 +143,32 @@ impl Settings {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u8)]
+pub enum Fate {
+    /// On its way to the phone.
+    #[default]
+    Waiting = 0,
+    Delivered = 1,
+    /// The phone did not take it.
+    Lost = 2,
+}
+
+/// A text of the conversation.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Text {
+    pub id: u32,
+    /// From the phone, rather than to it.
+    pub sent: bool,
+    /// The number, or name, at the other end.
+    pub who: String,
+    pub words: String,
+    /// Seconds from 1970-01-01 in local time; 0 until `set_time` for one from the phone.
+    pub time: i64,
+    pub fate: Fate,
+}
+state!(Text { id, sent, who, words, time, fate });
+
 /// A message for the phone, as it goes over the link to the DSP.
 pub type Message = Vec<u8>;
 
@@ -134,8 +190,22 @@ pub struct Network {
     progress: Option<u64>,
     /// Lost for a moment, until then.
     found: Option<u64>,
-    /// Objects of the phone's own call and network servers, seen in its first question to each.
-    pub servers: [Option<u8>; 2],
+    /// Objects of the phone's own call, network and text servers, seen in its first question to each.
+    pub servers: [Option<u8>; 3],
+    texts: VecDeque<Text>,
+    /// Goes up with every text.
+    last: u32,
+    /// Parts for the phone, with the text they belong to. Only the first is on its way.
+    parts: VecDeque<(u32, Vec<u8>)>,
+    /// How often the first part was sent, and when it is time to send it (again).
+    tries: u8,
+    next: u64,
+    /// The phone's messaging program, as device and object, once it has asked for texts.
+    messaging: Option<[u8; 2]>,
+    /// Parts from the phone of which others are missing.
+    arrived: VecDeque<Part>,
+    /// Goes up when the conversation changes.
+    pub news: u32,
     /// Log messages to standard error.
     pub verbose: bool,
 }
@@ -147,8 +217,16 @@ fn message(to: [u8; 2], from: [u8; 2], transaction: u8, id: u8, contents: &[u8])
     m
 }
 
+fn server(resource: u8) -> u8 {
+    match resource {
+        CALLS => CALL_SERVER,
+        TEXTS => TEXT_SERVER,
+        _ => NETWORK_SERVER,
+    }
+}
+
 fn news(resource: u8, id: u8, contents: &[u8]) -> Message {
-    let server = if resource == CALLS { CALL_SERVER } else { NETWORK_SERVER };
+    let server = server(resource);
     message(EVERYONE, [resource, server], 0, id, contents)
 }
 
@@ -185,9 +263,18 @@ fn address(number: &str) -> Vec<u8> {
 }
 
 impl Network {
-    /// After the phone has started again: the settings stay, a call does not.
+    /// After the phone has started again: the settings and texts stay, a call does not.
     pub fn restarted(&self) -> Network {
-        Network { settings: self.settings.clone(), servers: self.servers, verbose: self.verbose, ..Default::default() }
+        Network {
+            settings: self.settings.clone(),
+            servers: self.servers,
+            texts: self.texts.clone(),
+            last: self.last,
+            parts: self.parts.clone(),
+            news: self.news,
+            verbose: self.verbose,
+            ..Default::default()
+        }
     }
 
     pub fn settings(&self) -> &Settings {
@@ -212,19 +299,25 @@ impl Network {
 
     /// The object of the phone's own server for a resource, given a message to that resource.
     pub fn server(&mut self, resource: u8, to: [u8; 2], id: u8) -> u8 {
-        let (i, usual, question) = if resource == CALLS { (0, CALL_SERVER, STATE_GET) } else { (1, NETWORK_SERVER, STATUS_GET) };
+        let (i, question) = match resource {
+            CALLS => (0, STATE_GET),
+            TEXTS => (2, REGISTER),
+            _ => (1, STATUS_GET),
+        };
         if self.servers[i].is_none() && to[0] == 0 && to[1] != 0 && id == question {
             self.servers[i] = Some(to[1]);
         }
-        self.servers[i].unwrap_or(usual)
+        self.servers[i].unwrap_or(server(resource))
     }
 
     /// Whether the phone's questions of this kind come here instead of to its own server.
     pub fn serves(&self, resource: u8, id: u8) -> bool {
-        self.settings.on
+        // Refusing texts without coverage makes the phone try again later. Its own server would never answer.
+        (self.settings.on || resource == TEXTS)
             && match resource {
                 NETWORK => matches!(id, STATUS_GET | STRENGTH_GET),
                 CALLS => matches!(id, CREATE | ANSWER | RELEASE | STATE_GET | CONTROL | TONE_SEND | TONE_STOP),
+                TEXTS => matches!(id, SEND | RECEIVED),
                 _ => false,
             }
     }
@@ -292,13 +385,25 @@ impl Network {
         if !self.serves(resource, id) {
             return Vec::new();
         }
-        let server = if resource == CALLS { CALL_SERVER } else { NETWORK_SERVER };
+        let server = server(resource);
         let answer = |id, contents: &[u8]| message([device, object], [resource, server], transaction, id, contents);
         let which = contents.first().copied().unwrap_or(0);
         if resource == NETWORK {
             return vec![match id {
                 STATUS_GET => answer(STATUS_ANSWER, &self.status()),
                 _ => answer(STRENGTH_ANSWER, &[&[0, 1][..], &block(0x04, &self.strength()[..1])].concat()),
+            }];
+        }
+        if resource == TEXTS {
+            return vec![if id == SEND {
+                let cause = if self.settings.on { 0 } else { NO_COVERAGE };
+                if self.settings.on {
+                    self.sent(contents);
+                }
+                answer(SEND + 1, &[&[0, 1][..], &block(REPORT, &[0, cause, self.last as u8, 0])].concat())
+            } else {
+                self.taken(now);
+                answer(RECEIVED + 1, &[0, 0])
             }];
         }
         let refuse = |cause: [u8; 2]| vec![answer(id + 1, &[&[which, 1][..], &block(CAUSE, &cause)].concat())];
@@ -352,7 +457,7 @@ impl Network {
     }
 
     pub fn due(&self) -> Option<u64> {
-        self.progress.into_iter().chain(self.found).min()
+        self.progress.into_iter().chain(self.found).chain(self.texts_due()).min()
     }
 
     /// Something was due: an outgoing call gets on its way, then rings at the other end; for an
@@ -361,6 +466,9 @@ impl Network {
         if self.found.is_some_and(|at| at <= now) {
             self.found = None;
             return vec![news(NETWORK, STATUS_NEWS, &self.status())];
+        }
+        if self.texts_due().is_some_and(|at| at <= now) {
+            return self.next_part(now);
         }
         self.progress = None;
         match self.stage {
@@ -376,6 +484,107 @@ impl Network {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// A part of the phone has asked its text server for messages of a kind.
+    pub fn registered(&mut self, who: [u8; 2], kind: u8, now: u64) {
+        if kind == PUSH && self.messaging.is_none() {
+            (self.messaging, self.next, self.tries) = (Some(who), now + SETTLE, 0);
+        }
+    }
+
+    /// The conversation, oldest first.
+    pub fn texts(&self) -> &VecDeque<Text> {
+        &self.texts
+    }
+
+    /// Send a text to the phone; it goes out when the phone has a network. `time` is in seconds from
+    /// 1970-01-01 in local time.
+    pub fn text(&mut self, from: &str, words: &str, time: i64) -> Result<(), &'static str> {
+        if self.texts.iter().filter(|t| t.fate == Fate::Waiting).count() >= WAITING {
+            return Err("Too many texts are waiting for the phone.");
+        }
+        let id = self.last + 1;
+        let parts = text::deliver(from, words, time, id as u8)?;
+        self.parts.extend(parts.into_iter().map(|p| (id, p)));
+        self.keep(Text { who: from.trim().into(), words: words.into(), time, ..Text::default() });
+        Ok(())
+    }
+
+    /// Forget the conversation, except for texts still on their way.
+    pub fn clear_texts(&mut self) {
+        self.texts.retain(|t| t.fate == Fate::Waiting);
+        self.news += 1;
+    }
+
+    /// Texts from the phone since the last call came at this time.
+    pub fn set_time(&mut self, time: i64) {
+        self.texts.iter_mut().filter(|t| t.time == 0).for_each(|t| t.time = time);
+    }
+
+    fn keep(&mut self, text: Text) {
+        self.last += 1;
+        self.news += 1;
+        self.texts.push_back(Text { id: self.last, ..text });
+        if self.texts.len() > KEPT {
+            let oldest = self.texts.iter().position(|t| t.fate != Fate::Waiting);
+            oldest.and_then(|i| self.texts.remove(i));
+        }
+    }
+
+    fn texts_due(&self) -> Option<u64> {
+        let ready = self.settings.on && self.found.is_none() && self.messaging.is_some() && !self.parts.is_empty();
+        ready.then_some(self.next)
+    }
+
+    /// Send the phone the first part that waits. The phone loses parts if it gets the next too early.
+    fn next_part(&mut self, now: u64) -> Vec<Message> {
+        if self.tries == TRIES {
+            let id = self.parts[0].0;
+            self.parts.retain(|p| p.0 != id);
+            self.settle(id, Fate::Lost);
+            self.tries = 0;
+        }
+        let (Some((_, part)), Some(to)) = (self.parts.front(), self.messaging) else { return Vec::new() };
+        (self.tries, self.next) = (self.tries + 1, now + PATIENCE);
+        let blocks = [block(CENTRE, &[&[2, 8], &CENTRE_NUMBER[..]].concat()), block(TEXT, &[&[part.len() as u8, 0], &part[..]].concat())].concat();
+        vec![message(to, [TEXTS, TEXT_SERVER], 0, TEXT_NEWS, &[&[0, 1][..], &block(CARRIED, &[&[0, 2], &blocks[..]].concat())].concat())]
+    }
+
+    fn settle(&mut self, id: u32, fate: Fate) {
+        self.texts.iter_mut().filter(|t| t.id == id).for_each(|t| t.fate = fate);
+        self.news += 1;
+    }
+
+    /// The phone has taken in the first part that waited.
+    fn taken(&mut self, now: u64) {
+        if self.tries == 0 {
+            return;
+        }
+        (self.tries, self.next) = (0, now + CPU_HZ / 2);
+        if let Some((id, _)) = self.parts.pop_front().filter(|p| self.parts.front().is_none_or(|next| next.0 != p.0)) {
+            self.settle(id, Fate::Delivered);
+        }
+    }
+
+    /// The phone sends a text, or a part of one.
+    fn sent(&mut self, contents: &[u8]) {
+        let carried = contents.get(4..).and_then(|c| find(c, CARRIED)).and_then(|c| find(c, TEXT));
+        let Some(part) = carried.and_then(|c| text::submitted(c.get(2..2 + *c.first()? as usize)?)) else { return };
+        let same = |p: &Part| (&p.to, p.reference, p.count) == (&part.to, part.reference, part.count);
+        self.arrived.retain(|p| !(same(p) && p.index == part.index));
+        self.arrived.push_back(part.clone());
+        if self.arrived.iter().filter(|p| same(p)).count() < part.count as usize {
+            if self.arrived.len() > u8::MAX as usize {
+                self.arrived.pop_front();
+            }
+            return;
+        }
+        let (mut all, others): (Vec<Part>, Vec<Part>) = self.arrived.drain(..).partition(|p| same(p));
+        self.arrived = others.into();
+        all.sort_by_key(|p| p.index);
+        let words: Vec<u16> = all.into_iter().flat_map(|p| p.words).collect();
+        self.keep(Text { sent: true, who: part.to, words: String::from_utf16_lossy(&words), fate: Fate::Delivered, ..Text::default() });
     }
 
     fn enter(&mut self, stage: Stage) -> Vec<Message> {
@@ -472,7 +681,19 @@ impl crate::state::State for Stage {
         Ok(())
     }
 }
-state!(Network { settings, stage, incoming, address, about, since, progress, found, servers } skip { verbose });
+impl crate::state::State for Fate {
+    fn save(&self, out: &mut Vec<u8>) {
+        out.push(*self as u8);
+    }
+    fn load(&mut self, from: &mut &[u8]) -> Result<(), crate::state::Error> {
+        let number: u8 = crate::state::read(from)?;
+        *self = [Fate::Waiting, Fate::Delivered, Fate::Lost].into_iter().find(|f| *f as u8 == number).ok_or(crate::state::Error::Damaged)?;
+        Ok(())
+    }
+}
+state!(Network {
+    settings, stage, incoming, address, about, since, progress, found, servers, texts, last, parts, tries, next, messaging, arrived, news
+} skip { verbose });
 
 #[cfg(test)]
 mod tests {
@@ -605,7 +826,7 @@ mod tests {
         assert_eq!(n.server(NETWORK, [0, 0x7f], STATUS_GET), 0x7f);
         assert_eq!(n.server(NETWORK, [0, 0x15], STATUS_NEWS), 0x7f);
         assert_eq!(n.server(CALLS, [0, 0x7d], STATE_GET), 0x7d);
-        assert_eq!(n.restarted().servers, [Some(0x7d), Some(0x7f)]);
+        assert_eq!(n.restarted().servers, [Some(0x7d), Some(0x7f), None]);
     }
 
     #[test]
@@ -618,5 +839,100 @@ mod tests {
         assert!(ended.iter().any(|m| m.ends_with(&[TIMES, 8, 6, 0, 0, 0, 1, 0x2d])));
         n.ring("5551234", 400 * CPU_HZ);
         assert!(n.hang_up(500 * CPU_HZ).iter().any(|m| m.ends_with(&[TIMES, 8, 6, 0, 0, 0, 0, 0])));
+    }
+
+    #[test]
+    fn texts_to_the_phone() {
+        let mut n = Network::default();
+        let long = "Two parts. ".repeat(20);
+        n.text("Weather", &long, 5).unwrap();
+        n.text("5551234", "Short", 6).unwrap();
+        // They wait for the network and for the phone's messaging program.
+        assert_eq!(n.due(), None);
+        n.registered([1, 0x40], 7, 0);
+        assert_eq!(n.due(), None);
+        n.registered([1, 0x3c], PUSH, 0);
+        let first = n.step(n.due().unwrap());
+        assert_eq!((first.len(), first[0][..10].to_vec()), (1, vec![0x12, 1, DEVICE, TEXTS, 0, first[0].len() as u8 - 6, 0x3c, TEXT_SERVER, 0, TEXT_NEWS]));
+        assert_eq!((first[0].len() - 6) % 4, 2);
+        // The next only after the phone has taken it; the same again if it does not.
+        let later = n.due().unwrap();
+        assert_eq!(later, SETTLE + PATIENCE);
+        assert_eq!(n.step(later), first);
+        assert_eq!(ask(&mut n, TEXTS, RECEIVED, &[0; 6])[0][9..], [RECEIVED + 1, 0, 0]);
+        let fates = |n: &Network| n.texts().iter().map(|t| t.fate).collect::<Vec<_>>();
+        assert_eq!(fates(&n), [Fate::Waiting; 2]);
+
+        // Saved half way.
+        use crate::state::State;
+        let mut saved = Vec::new();
+        n.save(&mut saved);
+        let mut n: Network = crate::state::read(&mut &saved[..]).unwrap();
+        assert_ne!(n.step(n.due().unwrap()), first);
+        ask(&mut n, TEXTS, RECEIVED, &[0; 6]);
+        assert_eq!(fates(&n), [Fate::Delivered, Fate::Waiting]);
+        // Without coverage nothing moves; what stays without an answer is lost.
+        n.set(Settings { on: false, ..Default::default() }, 0);
+        assert_eq!(n.due(), None);
+        n.set(Settings::default(), 0);
+        for sent in [1, 1, 0] {
+            assert_eq!(n.step(n.due().unwrap()).len(), sent);
+        }
+        assert_eq!((fates(&n), n.due()), (vec![Fate::Delivered, Fate::Lost], None));
+        // An answer that comes too late changes nothing.
+        ask(&mut n, TEXTS, RECEIVED, &[0; 6]);
+        n.text("1", "x", 0).unwrap();
+        let mut n = n.restarted();
+        assert_eq!((n.due(), n.texts().len()), (None, 3));
+        n.clear_texts();
+        assert_eq!(n.texts().len(), 1);
+        for _ in 1..WAITING {
+            n.text("1", "x", 0).unwrap();
+        }
+        assert!(n.text("1", "x", 0).is_err());
+    }
+
+    /// The phone's request to send what is said to it.
+    fn request(tpdu: &[u8]) -> Vec<u8> {
+        let blocks = [block(CENTRE, &[&[2, 8], &CENTRE_NUMBER[..]].concat()), block(TEXT, &[&[tpdu.len() as u8, 0], tpdu].concat())].concat();
+        [&[1, 1, 0, 0, 1, 1][..], &block(CARRIED, &[&[0, 2], &blocks[..]].concat())].concat()
+    }
+
+    #[test]
+    fn texts_from_the_phone() {
+        let mut n = Network::default();
+        let hg = [0x11, 1, 7, 0x81, 0x55, 0x15, 0x32, 0xf4, 0, 0, 0xff, 2, 0xc8, 0x33];
+        assert_eq!(ask(&mut n, TEXTS, SEND, &request(&hg))[0][9..], [SEND + 1, 0, 1, REPORT, 8, 0, 0, 1, 0, 0, 0]);
+        let text = n.texts()[0].clone();
+        assert_eq!((text.sent, &text.who[..], &text.words[..], text.time), (true, "5551234", "Hg", 0));
+        n.set_time(9);
+        assert_eq!(n.texts()[0].time, 9);
+        // Two parts, the second one first and repeated.
+        let part = |index, letter| [&[0x51, 1, 1, 0x81, 0xf5, 0, 8, 0xff, 8, 5, 0, 3, 7, 2, index][..], &[0, letter]].concat();
+        for (part, count) in [(part(2, b'b'), 1), (part(2, b'b'), 1), (part(1, b'a'), 2)] {
+            ask(&mut n, TEXTS, SEND, &request(&part));
+            assert_eq!(n.texts().len(), count);
+        }
+        assert_eq!((&n.texts()[1].who[..], &n.texts()[1].words[..], n.arrived.len()), ("5", "ab", 0));
+        // Old ones make room.
+        for _ in 0..KEPT {
+            ask(&mut n, TEXTS, SEND, &request(&hg));
+        }
+        assert_eq!((n.texts().len(), n.texts()[0].id), (KEPT, 3));
+        // Without coverage it is refused.
+        n.set(Settings { on: false, ..Default::default() }, 0);
+        let last = n.last;
+        assert_eq!(ask(&mut n, TEXTS, SEND, &request(&hg))[0][13..16], [8, 0, NO_COVERAGE]);
+        assert_eq!(n.last, last);
+        n.set(Settings::default(), 0);
+        let whole = request(&hg);
+        for i in 0..whole.len() {
+            ask(&mut n, TEXTS, SEND, &whole[..i]);
+            for v in [0, 1, 4, 0x7f, 0xff] {
+                let mut changed = whole.clone();
+                changed[i] = v;
+                ask(&mut n, TEXTS, SEND, &changed);
+            }
+        }
     }
 }

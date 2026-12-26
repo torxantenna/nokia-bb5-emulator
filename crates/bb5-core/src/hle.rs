@@ -104,8 +104,8 @@ impl Hle {
         true
     }
 
-    /// The firmware is about to pass on the message at r0. Those between its other parts and its network
-    /// and call servers go over the link to the DSP, where `network` answers in the servers' place.
+    /// The firmware is about to pass on the message at r0. Those between its other parts and its network,
+    /// call and text servers go over the link to the DSP, where `network` answers in the servers' place.
     /// What comes back is made to look as though the servers had sent it.
     pub fn route(&mut self, router: Router, cpu: &mut Cpu, soc: &mut Soc) {
         // Without a SIM card there is no network either.
@@ -113,14 +113,17 @@ impl Hle {
             return;
         }
         let at = cpu.r[0];
-        let mut head = [0; 10];
+        let mut head = [0; 15];
         for (i, b) in head.iter_mut().enumerate() {
             let va = at + i as u32;
             *b = cpu.peek32(soc, va).unwrap_or(0).to_le_bytes()[va as usize & 3];
         }
-        let [_, to, from, resource, _, _, receiver, sender, _, id] = head;
-        if ![network::CALLS, network::NETWORK].contains(&resource) {
+        let [_, to, from, resource, _, _, receiver, sender, _, id, _, _, _, _, kind] = head;
+        if ![network::CALLS, network::NETWORK, network::TEXTS].contains(&resource) {
             return;
+        }
+        if resource == network::TEXTS && id == network::REGISTER && to == 0 {
+            soc.dsp.network.registered([from, sender], kind, soc.cycles);
         }
         let server = soc.dsp.network.server(resource, [to, receiver], id);
         let there = network::DEVICE;
