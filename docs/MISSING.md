@@ -4,6 +4,19 @@ The 03.31 and 03.43 firmware both start and reach the idle screen, and their men
 without, what stands in for it, and what would replace the stand-in. "Inferred" means that the firmware works with
 our version, not that we know the hardware does the same.
 
+## What is real and what is not
+
+The aim is to run the phone's own software. What lies outside the phone (network, SIM card, memory card, battery and charger,
+what the camera sees) may be made up. These are the places where we stand in for software *inside* the phone:
+
+| Software of the phone | What we do instead | Why |
+|---|---|---|
+| Call server, network server and the ordinary-text part of the text server | `network.rs` answers for them; `Hle::route` turns their messages away. What you see and use, from the call screen to the inbox, is the phone's own | It is the lowest level whose messages we understand |
+| GSM and 3G protocol software | It starts, and then does nothing, as there is no radio and the servers above it are not asked | As above. Whether it could run against a made-up radio is on the [roadmap](ROADMAP.md) |
+| The DSP's program | `soc/dsp/` answers its messages: it makes tones, plays and records what the main program hands over, and switches the motor | It is never run |
+| The boot ROM and its secure services | `hle.rs`: signatures always pass, and data is sealed with a key of our own | We do not have it |
+| Setting up in the factory | A new phone gets the firmware's own default voltage calibration written to its memory | The data is missing |
+
 ## Data from a real phone
 
 | Missing | Effect today | Stand-in | How to get it |
@@ -58,7 +71,7 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 
 | Missing or made up | Effect |
 |---|---|
-| Speech | Calls are silent. It never passes the main program, so we would make it ourselves; the [study](speech-study.md) says how |
+| Speech | Calls are silent, and stay so. The DSP's own program handles speech, which never reaches the main program; anything we played would be our invention. See the [study](speech-study.md) |
 | Delivery reports, picture messages, broadcasts | Texts are plain. Reports that the phone asks for never come; picture messages need internet |
 | A full message memory | The phone took almost 450 texts one after the other in a test. What it answers when no more fit was not seen, so we may count such a text as delivered |
 | Pace of texts | The phone loses parts of a text that arrive too fast, so each waits for the one before. After a start they wait until the idle screen, 20 s after the phone's messaging program asks for them. If the phone does not take a part within 30 s it is sent once more, then given up |
