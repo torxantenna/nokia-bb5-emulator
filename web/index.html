@@ -45,6 +45,16 @@
         <input id="ring-number" type="tel" placeholder="Number, or empty to withhold it" aria-label="Number that calls the phone" autocomplete="off">
         <button>Call the phone</button>
       </form>
+      <div id="texts" hidden>
+        <h3>Texts</h3>
+        <ul id="conversation" tabindex="0" aria-label="Texts to and from the phone" aria-live="polite" hidden></ul>
+        <form id="text">
+          <div class="fields"><input id="text-from" placeholder="From number or name" aria-label="Number or name the text comes from" maxlength="24" autocomplete="off" required></div>
+          <div class="fields"><textarea id="text-words" rows="2" placeholder="Text to the phone" aria-label="Text to the phone" maxlength="1530" required></textarea></div>
+          <p id="text-problem" role="alert" hidden></p>
+          <div class="buttons"><button>Send to the phone</button><button id="clear-texts" type="button" hidden>Clear texts</button></div>
+        </form>
+      </div>
       <form id="network-settings" hidden>
         <label for="network-strength">Signal strength</label>
         <input id="network-strength" class="level" type="range" min="0" max="100">
@@ -52,7 +62,7 @@
         <div class="fields"><input id="network-name" maxlength="20" autocomplete="off"></div>
       </form>
       <div class="buttons"><button id="network-on"></button></div>
-      <p class="small">A made-up network inside this page. Dial any number on the phone and you decide here what happens at the other end. No call ever leaves this page, not even to an emergency number, and there is no speech. The phone shows a new name after about three seconds without coverage.</p>
+      <p class="small">A made-up network inside this page. Dial any number on the phone and you decide here what happens at the other end. Texts from the phone always arrive, here above. No call or text ever leaves this page, not even to an emergency number, and there is no speech. The phone shows a new name after about three seconds without coverage.</p>
     </div>
     <div id="camera" hidden>
       <h2>Camera</h2>

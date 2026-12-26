@@ -43,12 +43,26 @@ function line() {
   postMessage({ type: 'network', on: on === '1', strength: +strength, name, state, can });
 }
 
+// The conversation in texts, when it has changed.
+let conversation = -1;
+function texts() {
+  const now = wasm.texts_changed();
+  if (now === conversation) return;
+  conversation = now;
+  wasm.texts(clock());
+  postMessage({ type: 'texts', texts: text().split('\x1e').slice(0, -1).map(line => {
+    const [sent, who, time, fate, words] = line.split('\x1f');
+    return { sent: sent === '1', who, time: +time, fate: +fate, words };
+  }) });
+}
+
 let looks = -1;
 function pictures() {
   const now = wasm.looks();
   if (now !== looks) postMessage({ type: 'looks', screen: now & 255, keypad: !!(now & 256), vibrating: !!(now & 512), charger: !!(now & 1024), camera: !!(now & 2048), battery: now >> 16 });
   looks = now;
   line();
+  texts();
   for (const display of [0, 1]) {
     const now = wasm.picture(display);
     if (now === seen[display]) continue;
@@ -169,6 +183,7 @@ function start(saved, card = wasm.card_place() === 1, sim = wasm.sim_place() ===
   }
   listed = contacts = null;
   seen.fill(-1);
+  conversation = -1;
   last.time = 0;
   running = true;
   state = 0;
@@ -370,6 +385,12 @@ const actions = {
     const bytes = new TextEncoder().encode(number);
     wasm.ring(pass(bytes), bytes.length);
   },
+  text({ from, words }) {
+    const [who, what] = [from, words].map(part => new TextEncoder().encode(part));
+    const sent = wasm.text(pass(who), who.length, pass(what), what.length, clock());
+    postMessage({ type: 'texted', problem: sent ? '' : text() });
+  },
+  'clear-texts': () => wasm.clear_texts(),
   'far-end': ({ what }) => wasm.far_end(what),
   'read-file'({ path }) {
     const bytes = new TextEncoder().encode(path);

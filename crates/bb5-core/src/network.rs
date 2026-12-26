@@ -253,6 +253,11 @@ fn digits(number: &str) -> String {
     plus.then_some('+').into_iter().chain(digits).collect()
 }
 
+/// Words without control characters, which would only confuse whoever shows them.
+fn clean(words: &str) -> String {
+    words.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| c == '\n' || !c.is_control()).collect()
+}
+
 fn address(number: &str) -> Vec<u8> {
     let number = digits(number);
     let (kind, number) = number.strip_prefix('+').map_or((0x01, &number[..]), |n| (0x11, n));
@@ -504,10 +509,11 @@ impl Network {
         if self.texts.iter().filter(|t| t.fate == Fate::Waiting).count() >= WAITING {
             return Err("Too many texts are waiting for the phone.");
         }
+        let words = clean(words);
         let id = self.last + 1;
-        let parts = text::deliver(from, words, time, id as u8)?;
+        let parts = text::deliver(from, &words, time, id as u8)?;
         self.parts.extend(parts.into_iter().map(|p| (id, p)));
-        self.keep(Text { who: from.trim().into(), words: words.into(), time, ..Text::default() });
+        self.keep(Text { who: from.trim().into(), words, time, ..Text::default() });
         Ok(())
     }
 
@@ -584,7 +590,7 @@ impl Network {
         self.arrived = others.into();
         all.sort_by_key(|p| p.index);
         let words: Vec<u16> = all.into_iter().flat_map(|p| p.words).collect();
-        self.keep(Text { sent: true, who: part.to, words: String::from_utf16_lossy(&words), fate: Fate::Delivered, ..Text::default() });
+        self.keep(Text { sent: true, who: part.to, words: clean(&String::from_utf16_lossy(&words)), fate: Fate::Delivered, ..Text::default() });
     }
 
     fn enter(&mut self, stage: Stage) -> Vec<Message> {
@@ -890,6 +896,7 @@ mod tests {
             n.text("1", "x", 0).unwrap();
         }
         assert!(n.text("1", "x", 0).is_err());
+        assert_eq!(clean("a\r\nb\u{1b}[1m\u{1f}"), "a\nb[1m");
     }
 
     /// The phone's request to send what is said to it.
