@@ -1,0 +1,102 @@
+#!/bin/bash
+# Osmocom's GSM network on this computer, for phones started with --osmocom. Nothing is transmitted.
+# On Debian and Ubuntu: apt install osmo-stp osmo-hlr osmo-mgw osmo-msc osmo-bsc osmo-bts-virtual
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+# What the network remembers, and its logs.
+state=${XDG_STATE_HOME:-$HOME/.local/state}/bb5-osmocom
+# In the order of their start, with the port at which each takes commands.
+parts=(stp:4239 hlr:4258 mgw:4243 msc:4254 bsc:4242 bts:4241)
+
+program() { if [ "$1" = bts ]; then echo osmo-bts-virtual; else echo "osmo-$1"; fi; }
+listening() { (: < "/dev/tcp/127.0.0.1/$1") 2> /dev/null; }
+# The process we started for a part, if it is still that.
+process() {
+  local id
+  id=$(cat "$state/$1.pid" 2> /dev/null) || return 1
+  [ "$(readlink "/proc/$id/exe" | sed 's/ (deleted)$//;s/.*\///')" = "$(program "$1")" ] && echo "$id"
+}
+fail() { echo "$*" >&2; exit 1; }
+
+start() {
+  local missing=() part name port area id
+  for part in "${parts[@]}"; do
+    name=${part%:*} port=${part#*:}
+    process "$name" > /dev/null && fail "The network runs already, at least in part. To begin again: $0 stop"
+    PATH=$PATH:/usr/sbin command -v "$(program "$name")" > /dev/null || missing+=("$(program "$name")")
+  done
+  [ ${#missing[@]} = 0 ] || fail "Not installed: ${missing[*]}"
+  for part in "${parts[@]}"; do
+    name=${part%:*} port=${part#*:}
+    listening "$port" && fail "Port $port is taken, probably by an $(program "$name") that this script did not start, such as a service of the system. Nothing was started."
+  done
+  mkdir -p "$state"
+  # Another area at each start, from 2 on. The emulator's own network has 1.
+  area=$(cat "$state/area" 2> /dev/null || echo 1)
+  area=$(((area - 1) % 60000 + 2))
+  echo "$area" > "$state/area"
+  cd "$state"
+  for part in "${parts[@]}"; do
+    name=${part%:*} port=${part#*:}
+    sed "s/location_area_code AREA/location_area_code $area/" "$here/$name.cfg" > "$name.cfg"
+    PATH=$PATH:/usr/sbin nohup "$(program "$name")" -c "$name.cfg" > "$name.log" 2>&1 < /dev/null &
+    id=$!
+    echo "$id" > "$name.pid"
+    for _ in {1..50}; do
+      listening "$port" && break
+      kill -0 "$id" 2> /dev/null || break
+      sleep 0.1
+    done
+    if ! listening "$port"; then
+      tail -n 3 "$name.log" >&2
+      stop > /dev/null
+      grep -qi 'protocol not supported' "$name.log" && echo "The kernel lacks SCTP. Try: sudo modprobe sctp (on Ubuntu, from linux-modules-extra)" >&2
+      fail "$(program "$name") did not start; its log is $state/$name.log"
+    fi
+  done
+  echo "The network is up. Its files are in $state."
+}
+
+stop() {
+  local i name id any=
+  for ((i = ${#parts[@]} - 1; i >= 0; i--)); do
+    name=${parts[i]%:*}
+    if id=$(process "$name"); then
+      any=1
+      kill "$id"
+      for _ in {1..50}; do kill -0 "$id" 2> /dev/null || break; sleep 0.1; done
+      if process "$name" > /dev/null; then kill -9 "$id"; fi
+    fi
+    rm -f "$state/$name.pid"
+  done
+  if [ "$any" ]; then echo "The network is down."; else echo "The network was not running."; fi
+}
+
+status() {
+  local part name down=0
+  for part in "${parts[@]}"; do
+    name=${part%:*}
+    if process "$name" > /dev/null; then echo "$(program "$name") runs"; else echo "$(program "$name") does not run"; down=1; fi
+  done
+  return $down
+}
+
+# Ask a part something in its own command language.
+ask() {
+  exec 3<> "/dev/tcp/127.0.0.1/$1"
+  printf 'terminal length 0\n%s\n' "$2" >&3
+  # It does not say when it is done.
+  { timeout 1 cat <&3 || true; } | tr -d '\r'
+  exec 3>&-
+}
+
+numbers() {
+  process hlr > /dev/null || fail "The network does not run."
+  echo "Number  Subscriber of the SIM card"
+  ask 4258 "show subscribers all" | awk '$2 ~ /^[0-9]+$/ && $3 ~ /^00101[0-9]+$/ { print $2 "\t" $3 } $2 ~ /^00101[0-9]+$/ { print $3 "\t" $2 }'
+}
+
+case ${1:-} in
+  start | stop | status | numbers) "$1" ;;
+  *) fail "usage: $0 start | stop | status | numbers" ;;
+esac

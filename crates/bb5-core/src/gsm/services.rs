@@ -31,7 +31,6 @@ impl Gsm {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Phone, CARD};
-    use super::*;
 
     #[test]
     fn are_refused() {

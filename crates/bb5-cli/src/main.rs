@@ -14,7 +14,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: bb5 info ZIP
        bb5 --keys
        bb5 card new FILE [MEGABYTES] | list FILE | add FILE FROM [TO] | get FILE FROM [TO] | remove FILE NAME
-       bb5 sim new FILE | list FILE | add FILE NAME NUMBER | remove FILE PLACE | import FILE VCF | export FILE VCF
+       bb5 sim new FILE [SUBSCRIBER] | list FILE | add FILE NAME NUMBER | remove FILE PLACE | import FILE VCF | export FILE VCF
        bb5 run ZIP [--version 03.43] [--count N] [--break ADDR]... [--quiet]
                    [--io] [--exceptions] [--report] [--dump ADDR:WORDS]...
                    [--flash FILE] [--save-flash FILE] [--stuck READS] [--screens PREFIX]
@@ -25,7 +25,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
                    [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
                    [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
-                   [--text NUMBER:WORDS@SECONDS]...
+                   [--text NUMBER:WORDS@SECONDS]... [--osmocom]
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
@@ -35,6 +35,7 @@ bb5 card works on card images; --card puts one in the phone, and what the phone 
 --network names the made-up mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
+--osmocom turns the phone to Osmocom's network on this computer (see osmocom/network) instead of ours.
 --microphone plays a WAV file to the phone each time it records; without it, the microphone hears silence.
 --camera shows the phone's camera a JPEG or PNG file; without it, the camera sees a drawn landscape.
 A new phone has the computer's date and time; --clock gives another, as YYYY-MM-DD HH:MM in quotes, or none for the firmware's own.
@@ -93,8 +94,12 @@ fn card(args: &[String]) -> Result<(), String> {
 fn sim(args: &[String]) -> Result<(), String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
-        ["new", path] if Path::new(path).exists() => Err(format!("{path} exists already")),
+        ["new", path, ..] if Path::new(path).exists() => Err(format!("{path} exists already")),
         ["new", path] => std::fs::write(path, Sim::new().to_bytes()).map_err(|e| format!("{path}: {e}")),
+        ["new", path, subscriber] => {
+            let number = subscriber.parse().ok().filter(|n| *n < 10_000_000_000).ok_or("a subscriber has up to ten digits")?;
+            std::fs::write(path, Sim::with_subscriber(number).to_bytes()).map_err(|e| format!("{path}: {e}"))
+        }
         [command, path, ref rest @ ..] => {
             let mut sim = open_sim(path)?;
             let before = sim.fingerprint();
@@ -247,6 +252,7 @@ fn run() -> Result<(), String> {
     let mut camera_log = false;
     let mut microphone = None;
     let mut network_log = false;
+    let mut osmocom = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -322,6 +328,7 @@ fn run() -> Result<(), String> {
             "--answer" => inputs.push((cycles(&value()?)?, Input::Far(|n, _| n.answer()))),
             "--busy" => inputs.push((cycles(&value()?)?, Input::Far(Network::busy))),
             "--hang-up" => inputs.push((cycles(&value()?)?, Input::Far(Network::hang_up))),
+            "--osmocom" => osmocom = true,
             "--network-log" => network_log = true,
             "--card-out" => inputs.push((cycles(&value()?)?, Input::CardOut)),
             "--card-in" => {
@@ -415,6 +422,18 @@ fn run() -> Result<(), String> {
     m.soc.i2c.camera.verbose = io || camera_log;
     m.soc.show_camera(camera);
     m.soc.dsp.network.gsm.verbose = io || network_log;
+    #[cfg(target_os = "linux")]
+    let mut osmocom = if osmocom {
+        bb5_core::osmocom::attach(&mut m);
+        m.soc.dsp.outside.iter_mut().for_each(|o| o.verbose = network_log);
+        Some(bb5_core::osmocom::Osmocom::open().map_err(|e| format!("no way to Osmocom: {e}"))?)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    if osmocom {
+        return Err("Osmocom's network runs on Linux only".into());
+    }
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));
@@ -463,6 +482,18 @@ fn run() -> Result<(), String> {
         // Off a round number, to not run in step with the firmware's own timers.
         let resolution = if profile.is_some() && m.soc.cycles >= after { 96_137 } else { u64::MAX };
         let slice = left.min(resolution).min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 }).min(if microphone.is_some() { CPU_HZ / 100 } else { u64::MAX });
+        #[cfg(target_os = "linux")]
+        let slice = match &mut osmocom {
+            Some(osmocom) => {
+                let leash = osmocom.exchange(&mut m);
+                if leash == Some(0) {
+                    osmocom.wait();
+                    continue;
+                }
+                slice.min(leash.unwrap_or(u64::MAX)).min(CPU_HZ / 1000)
+            }
+            None => slice,
+        };
         let changes = m.soc.lcd.panels[0].changes;
         let before: std::collections::BTreeMap<u32, u64> = m.soc.unmodelled.iter().map(|(a, t)| (*a, t.reads)).collect();
         let stop = m.run(slice);

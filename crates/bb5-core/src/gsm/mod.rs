@@ -6,6 +6,7 @@ pub mod calls;
 pub mod cell;
 mod link;
 mod mobility;
+pub mod outside;
 mod services;
 mod texts;
 
@@ -127,7 +128,8 @@ impl Gsm {
     /// A phone asks for a channel.
     pub fn access(&mut self, number: u8, frame: u64) {
         self.gone();
-        self.asked = Some((number, frame));
+        // The phone asks again before there was time to answer; the first time counts.
+        self.asked.get_or_insert((number, frame));
     }
 
     /// The phone has left its channel, and with it any call it knew of.
@@ -243,6 +245,7 @@ impl Gsm {
         let number = address >> 2 & 7;
         if number == 0 && way != Way::Slow {
             // A phone on a new channel begins by opening the link.
+            self.asked = None;
             let c = self.connection.get_or_insert_with(|| Connection { main: Link::new(0), short: Link::new(3), ..Default::default() });
             c.heard = now;
             if c.speech != (way == Way::Fast) {

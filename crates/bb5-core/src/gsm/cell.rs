@@ -65,12 +65,17 @@ pub fn page(who: &[u8]) -> Block {
     filled(&[&[(4 + who.len() as u8) << 2 | 1, RADIO, 0x21, 0, who.len() as u8], who].concat())
 }
 
-/// Give the phone that asked with this number in this frame a small channel of its own.
-pub fn grant(asked: u8, frame: u64) -> Block {
+/// A frame's number as far as grants tell it.
+pub fn when(frame: u64) -> [u8; 2] {
     let frame = frame % FRAMES;
     let (t1, t2, t3) = (frame / 1326 % 32, frame % 26, frame % 51);
+    [(t1 << 3 | t3 >> 3) as u8, ((t3 & 7) << 5 | t2) as u8]
+}
+
+/// Give the phone that asked with this number in this frame a small channel of its own.
+pub fn grant(asked: u8, frame: u64) -> Block {
     let [high, low] = CHANNEL.to_be_bytes();
-    let when = [(t1 << 3 | t3 >> 3) as u8, ((t3 & 7) << 5 | t2) as u8];
+    let when = when(frame);
     filled(&[0x2d, RADIO, 0x3f, 0, 0x20, (COLOUR & 7) << 5 | high, low, asked, when[0], when[1], 0, 0])
 }
 
