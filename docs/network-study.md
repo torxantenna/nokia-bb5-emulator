@@ -2,7 +2,7 @@
 
 The question was whether the phone can be made to show signal bars and an operator name, and whether that makes
 calls and texts realistic. The study used temporary code that changed messages inside the running phone. Bars, a
-name and calls have since been built; "What was built" below says how, and corrects what the study got wrong.
+name, calls and texts have since been built; "What was built" below says how, and corrects what the study got wrong.
 
 ## Results
 
@@ -13,7 +13,7 @@ name and calls have since been built; "What was built" below says how, and corre
 | Calling out | "Calling", with its animation, then the screen of a connected call. Hanging up was not tried |
 | Being called | The phone rings, with its ringtone, shows the number and offers Answer and Silence. Answering was not tried |
 | Sending a text | "Sending message"; the complete message reaches the point where the network would take it. The phone went on after an answer we made up; the format of a good answer is known from the firmware's own refusal, and a clean "sent" was not seen |
-| Receiving a text | **Not solved.** The ways in that we found are for special texts only (see below). An ordinary one never appeared |
+| Receiving a text | Not solved in the study, but since; see "Texts" under "What was built". The ways in that we found are for special texts only (see below). An ordinary one never appeared |
 | Sound of a call | Not looked at. Speech goes through the DSP |
 | Internet (packet data) | Not looked at |
 
@@ -50,8 +50,8 @@ then asks the call server for the state (0x0d, answer 0x0e), and that answer mus
 **Texts (0x02).** Sending is 0x02 with block `11`, which holds the message centre (`82`) and the message itself (`80`).
 The answer is 0x03, `00 01 0c 08 type cause reference …`, with cause 0 for success; the firmware's own server
 refuses with cause 4. Incoming texts go to whoever registered for their kind with 0x06. The registrations seen are for binary data (object 0x40), web
-settings (0x3c), voicemail notes (0x60) and one we could not place (0x35). Ordinary texts probably go from the text server
-straight into the message store.
+settings (0x3c), voicemail notes (0x60) and one we could not place (0x35). Ordinary texts have no
+registration: the text server hands them to the messaging program, object 0x3c, by itself.
 
 ## Rules learned
 
@@ -74,8 +74,8 @@ straight into the message store.
 - What the stand-in sends gets medium 0, device 0 and the server's object, so it looks like the server's own. This lifts both
   limits under "Rules learned": answers work from outside, at any length.
 - Announcements go to the publishing function, so each part of the phone gets what it asked for.
-- The servers' objects differ between versions: 0x7c and 0x7e in 03.43, 0x7d and 0x7f in 03.31. They are learned from the
-  phone's first question to each.
+- The servers' objects differ between versions: 0x7c, 0x7e and 0x7f in 03.43, 0x7d, 0x7f and 0x80 in 03.31. They are learned
+  from the phone's first question to each.
 
 **Status.** The phone looks at the name only when it finds a network, so for a new name the network goes away for three
 seconds; one is too short. The SIM's service name wins over the network's, so our SIM has none.
@@ -96,8 +96,26 @@ seconds; one is too short. The SIM's service name wins over the network's, so ou
 Causes are `08 04 who why`: 1 3 the user, 3 0x10 hung up, 3 0x11 busy, 2 … the server refuses. The phone's `0e` block has to be
 repeated in announcements and answers, or it forgets the name of whom it is calling.
 
+**Texts.** The way in was found by giving the firmware's text server, at `f0482428`, what its radio part gives it when a text
+arrives, and watching what it does. It first puts the text to resource 0xe4, probably for the SIM card's programs, and then sends the
+messaging program the message below. That message alone is enough, so the stand-in sends only that, and calls no function.
+
+| Message | Contents |
+|---|---|
+| 0x08 text for the phone | `00 01 11 len 00 02`, block `82 0c 02 08` with the message centre in eight bytes, block `80 len n 00` with the `n` bytes of the text's SMS-DELIVER |
+| 0x09 taken, 0x0a answer | Six zeros; `00 00` |
+| 0x02 text from the phone | `01 01 00 00 01 01`, then the same blocks with an SMS-SUBMIT. Long texts come as several |
+| 0x03 answer | `00 01 0c 08 00 cause reference 00 00 00`, cause 0 for sent and 4 for no coverage |
+
+- The messaging program is object 0x3c in 03.43 and 0x3d in 03.31. It is the only one that registers for texts of kind 6, by
+  which it is recognised.
+- Its 0x09 can take three seconds. A part of a long text that arrives before it is lost.
+- After an answer with cause 4 the phone asks again a minute later. The firmware's own server gave no answer at all
+  after coverage had gone, and the phone then did not try again, also not with coverage.
+- A text that arrives while the phone still starts leaves the idle screen half drawn in 03.31.
+
+`text.rs` turns words into these messages and back, by GSM 03.40 and 03.38.
+
 ## What more would take
 
-1. **Sending texts.** Medium: take the message, answer, show it outside.
-2. **Receiving texts.** Unknown until the way into the message store is found.
-3. **Speech in calls, and internet.** Large, and not studied.
+**Speech in calls, and internet.** Large, and not studied.
