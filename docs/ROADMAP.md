@@ -7,13 +7,14 @@ What could be added next, in the suggested order. Nothing here is started or pro
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
 | Microphone | The voice recorder hears your computer's microphone or a sound file | Medium, low risk |
-| A made-up radio | Calls, texts and coverage through the phone's own GSM software, which today is [replaced](MISSING.md) | Not known; to be studied |
+| A small GSM network below the phone's software | Calls, texts and coverage through the phone's own GSM software, which today is [replaced](MISSING.md). In both versions | Medium to large. The risky part has been [tried and works](radio-study.md) |
+| A bridge to Osmocom, on the desktop | Several emulated phones that call and text each other through a real network's software | Small after the one above; needs Linux |
 | Internet | The phone's browser, picture messages | Large, not studied |
 
 ## Not planned
 
 - Speech in calls. In the real phone it is the work of the DSP's own program, which we do not run. A voice of our making would not
-  be emulation. See the [study](speech-study.md).
+  be emulation. See the [study](speech-study.md), and [what running that program would take](radio-study.md#the-dsps-program).
 
 ## Later
 
