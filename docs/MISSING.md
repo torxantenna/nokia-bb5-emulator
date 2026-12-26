@@ -11,8 +11,8 @@ what the camera sees) may be made up. These are the places where we stand in for
 
 | Software of the phone | What we do instead | Why |
 |---|---|---|
-| Call server, network server and the ordinary-text part of the text server | `network.rs` answers for them; `Hle::route` turns their messages away. What you see and use, from the call screen to the inbox, is the phone's own | It is the lowest level whose messages we understand |
-| GSM and 3G protocol software | It starts, and then does nothing, as there is no radio and the servers above it are not asked | As above. Whether it could run against a made-up radio is on the [roadmap](ROADMAP.md) |
+| Call server, network server and the ordinary-text part of the text server | `network.rs` answers for them; `Hle::route` turns their messages away. What you see and use, from the call screen to the inbox, is the phone's own | It was the lowest level whose messages we understood when it was built. Since then the [radio study](radio-study.md) has shown that the phone's own software can do this work |
+| GSM and 3G protocol software | It starts, and then does nothing, as there is no radio and the servers above it are not asked | As above. It ran against a made-up radio in the study; building that is on the [roadmap](ROADMAP.md) |
 | The DSP's program | `soc/dsp/` answers its messages: it makes tones, plays and records what the main program hands over, and switches the motor | It is never run |
 | The boot ROM and its secure services | `hle.rs`: signatures always pass, and data is sealed with a key of our own | We do not have it |
 | Setting up in the factory | A new phone gets the firmware's own default voltage calibration written to its memory | The data is missing |
@@ -46,7 +46,7 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 
 | Missing | Effect |
 |---|---|
-| Documentation of the DSP core and of the messages between it and the MCU | Mailbox and message layouts come from the firmware's own code and crash dumps |
+| Documentation of the DSP core and of the messages between it and the MCU | Mailbox and message layouts come from the firmware's own code and crash dumps. The [radio study](radio-study.md) has those for GSM |
 | Meaning of the shared value table (IDs 2 to 14) | Published with zero values. The audio code reads 2 to 8 |
 | Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), f0 (03), ed (03, 86, 87), fd (25, 26) | None is sent. No harm seen so far |
 | Radio: GSM and WCDMA | None. A stand-in for the firmware's network and call servers gives it coverage and calls; see "The pretend network" below |
