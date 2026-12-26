@@ -1,6 +1,7 @@
 //! Headless runner: boots the firmware, prints its trace output and reports what is unmodelled.
 
 use bb5_core::controls::Key;
+use bb5_core::network::{Message, Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::lcd::Panel;
 use bb5_core::soc::timer::CPU_HZ;
@@ -21,12 +22,16 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--key NAME@SECONDS[:HELD]]... [--sound FILE.wav] [--profile]
                    [--card FILE] [--card-log] [--card-out SECONDS] [--card-in [FILE@]SECONDS]
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
+                   [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
+                   [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
+--network names the pretend mobile network and gives its signal strength in percent, or switches it off.
+--ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --camera shows the phone's camera a JPEG or PNG file; without it, the camera sees a drawn landscape.
 A new phone has the computer's date and time; --clock gives another, as YYYY-MM-DD HH:MM in quotes, or none for the firmware's own.
 A phone started here has a new SIM, forgotten afterwards; --sim uses and updates one in a file, --no-sim leaves the slot empty.
@@ -144,6 +149,11 @@ enum Input {
     Chip(usize, usize),
     Battery(u32),
     Charger(bool),
+    Network(Settings),
+    /// Call the phone from this number.
+    Ring(String),
+    /// The other end of a call does something.
+    Far(fn(&mut Network) -> Vec<Message>),
     CardOut,
     /// Put a card in: this one, or the one taken out.
     CardIn(Option<bb5_core::soc::sd::Card>),
@@ -229,6 +239,7 @@ fn run() -> Result<(), String> {
     let (mut card_log, mut sim_log, mut no_sim, mut sim) = (false, false, false, None);
     let mut camera = None;
     let mut camera_log = false;
+    let mut network_log = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -285,6 +296,22 @@ fn run() -> Result<(), String> {
                 let bit = bit.parse().ok().filter(|&b| b < 16).ok_or("bad interrupt")?;
                 inputs.push((cycles(at)?, Input::Chip(chip, bit)));
             }
+            "--network" => {
+                let v = value()?;
+                let (what, at) = v.rsplit_once('@').unwrap_or((&v, "0"));
+                let (name, strength) = what.split_once(':').unwrap_or((what, "100"));
+                let strength = strength.parse().ok().filter(|&s| s <= 100).ok_or("--network NAME[:STRENGTH][@SECONDS]")?;
+                inputs.push((cycles(at)?, Input::Network(Settings { on: what != "none", strength, name: name.into() })));
+            }
+            "--ring" => {
+                let v = value()?;
+                let (number, at) = v.split_once('@').ok_or("--ring NUMBER@SECONDS")?;
+                inputs.push((cycles(at)?, Input::Ring(number.into())));
+            }
+            "--answer" => inputs.push((cycles(&value()?)?, Input::Far(Network::answer))),
+            "--busy" => inputs.push((cycles(&value()?)?, Input::Far(Network::busy))),
+            "--hang-up" => inputs.push((cycles(&value()?)?, Input::Far(Network::hang_up))),
+            "--network-log" => network_log = true,
             "--card-out" => inputs.push((cycles(&value()?)?, Input::CardOut)),
             "--card-in" => {
                 let v = value()?;
@@ -371,6 +398,7 @@ fn run() -> Result<(), String> {
     m.soc.simif.verbose = io || sim_log;
     m.soc.i2c.camera.verbose = io || camera_log;
     m.soc.show_camera(camera);
+    m.soc.dsp.network.verbose = io || network_log;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));
@@ -391,6 +419,9 @@ fn run() -> Result<(), String> {
                 Input::Chip(chip, bit) => m.soc.raise_chip_interrupt(chip, bit),
                 Input::Battery(percent) => m.soc.cbus.battery.set_percent(percent),
                 Input::Charger(plugged) => m.soc.set_charger(plugged),
+                Input::Network(settings) => m.soc.with_network(|n, now| n.set(settings, now)),
+                Input::Ring(number) => m.soc.with_network(|n, now| n.ring(&number, now)),
+                Input::Far(act) => m.soc.with_network(|n, _| act(n)),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),
                 Input::CardIn(other) => {
                     if let Some(card) = other.or(pulled.take()) {

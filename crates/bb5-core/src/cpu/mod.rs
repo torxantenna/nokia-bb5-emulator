@@ -286,6 +286,13 @@ impl Cpu {
         Some(bus.fetch32(pa))
     }
 
+    /// Privileged virtual write of a byte, for changes from outside; only for RAM addresses.
+    pub fn poke8<B: Bus>(&mut self, bus: &mut B, va: u32, v: u8) {
+        if let Some(pa) = self.physical(bus, va) {
+            bus.write8(pa, v);
+        }
+    }
+
     // ---- shared arithmetic ----
 
     fn nz(&mut self, v: u32) {

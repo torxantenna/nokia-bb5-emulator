@@ -35,6 +35,14 @@ const PLAIN: u8 = 0;
 const RECORDS: u8 = 1;
 const RING: u8 = 3;
 
+/// Service provider name: whether to show the network's name too, and the name, here none.
+const SPN: u16 = 0x6f46;
+const NO_NAME: [u8; 17] = {
+    let mut n = [0xff; 17];
+    n[0] = 1;
+    n
+};
+
 #[derive(Clone, Default, PartialEq)]
 pub struct File {
     pub folder: u16,
@@ -116,7 +124,8 @@ impl Sim {
         plain(GSM, 0x6f31, PIN1, MAKER, &[5]);
         plain(GSM, 0x6f38, PIN1, MAKER, &services());
         plain(GSM, 0x6f45, PIN1, PIN1, &[0xff; 8]);
-        plain(GSM, 0x6f46, ALWAYS, MAKER, &[b"\x01Test SIM".as_slice(), &[0xff; 8]].concat());
+        // No name for the network's owner: the phone would show it instead of the network's own.
+        plain(GSM, SPN, ALWAYS, MAKER, &NO_NAME);
         plain(GSM, 0x6f74, PIN1, PIN1, &[0xff; 16]);
         plain(GSM, 0x6f78, PIN1, MAKER, &[0, 1]);
         plain(GSM, 0x6f7b, PIN1, PIN1, &[0xff; 12]);
@@ -179,9 +188,13 @@ impl Sim {
         if state::hash(state::HASH_START, from) != sum {
             return Err(Error::Damaged);
         }
-        let sim: Sim = state::read(&mut from)?;
+        let mut sim: Sim = state::read(&mut from)?;
         if !from.is_empty() || sim.files.iter().any(|f| f.kind != PLAIN && (f.record == 0 || f.data.len() % f.record != 0)) {
             return Err(Error::Damaged);
+        }
+        // The name that our cards used to have.
+        if let Some(name) = sim.file_mut(GSM, SPN).filter(|f| f.data.starts_with(b"\x01Test SIM\xff")) {
+            name.data = NO_NAME.to_vec();
         }
         Ok(sim)
     }
@@ -657,5 +670,16 @@ mod tests {
         bad[400] ^= 1;
         assert!(Sim::from_bytes(&bad) == Err(Error::Damaged) && Sim::from_bytes(b"other").is_err());
         assert!(Sim::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn older_cards_lose_only_the_name_we_gave_them() {
+        let mut old = Sim::new();
+        old.set_record(TELECOM, ADN, 5, &[1; 32]);
+        let now = old.fingerprint();
+        old.file_mut(GSM, SPN).unwrap().data[1..9].copy_from_slice(b"Test SIM");
+        assert!(old.fingerprint() != now && Sim::from_bytes(&old.to_bytes()).unwrap().fingerprint() == now);
+        old.file_mut(GSM, SPN).unwrap().data[1..9].copy_from_slice(b"Someones");
+        assert!(Sim::from_bytes(&old.to_bytes()).unwrap().fingerprint() == old.fingerprint());
     }
 }

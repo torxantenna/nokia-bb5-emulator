@@ -49,7 +49,8 @@ fn takes_a_photo() {
         wait(&mut m, 5);
     }
 
-    // Menu, My Stuff, Multimedia.
+    // The first key only hides the name of the network. Menu, My Stuff, Multimedia.
+    tap(&mut m, "end");
     for key in ["select", "down", "left", "select", "down", "down", "select"] {
         tap(&mut m, key);
     }
