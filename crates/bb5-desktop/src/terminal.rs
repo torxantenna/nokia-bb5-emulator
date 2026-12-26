@@ -9,6 +9,7 @@ const HELP: &str = "Type here to text the phone:
   text 5551234 Words      from a number
   text \"My Bank\" Words    from a name of up to 11 characters; quotes are for spaces
 Texts from the phone appear here too. No text ever leaves the emulator.";
+pub const OSMOCOM: &str = "The network is Osmocom's: call or text from another phone on it.";
 
 /// Lines typed in the terminal. Without one, there are none.
 pub fn listen() -> Receiver<String> {
@@ -43,9 +44,12 @@ fn parse(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Do what a line says. Returns what to answer.
-pub fn act(line: &str, network: Option<&mut Network>) -> String {
+pub fn act(line: &str, network: Option<&mut Network>, osmocom: bool) -> String {
     if line.trim().is_empty() {
         return String::new();
+    }
+    if osmocom {
+        return OSMOCOM.into();
     }
     let Some((from, words)) = parse(line) else { return HELP.into() };
     let Some(network) = network else { return "There is no phone yet.".into() };
@@ -111,13 +115,14 @@ mod tests {
     #[test]
     fn tells_each_text_once() {
         let mut n = Network::default();
-        assert_eq!(act("text 555 Before", Some(&mut n)), "On its way.");
+        assert_eq!(act("text 555 Before", Some(&mut n), false), "On its way.");
         let mut teller = Teller::new(&n);
+        assert_eq!(act("text 555 Hello", Some(&mut n), true), OSMOCOM);
         assert_eq!(teller.tell(&mut n), (vec![], None));
-        assert_eq!(act("help", Some(&mut n)), HELP);
-        assert_eq!(act("text 556 Hello", None), "There is no phone yet.");
-        assert_eq!(act("text \"\" Hello", Some(&mut n)), "A text needs a number or a name it comes from.");
-        assert_eq!(act("text 556 Hello", Some(&mut n)), "On its way.");
+        assert_eq!(act("help", Some(&mut n), false), HELP);
+        assert_eq!(act("text 556 Hello", None, false), "There is no phone yet.");
+        assert_eq!(act("text \"\" Hello", Some(&mut n), false), "A text needs a number or a name it comes from.");
+        assert_eq!(act("text 556 Hello", Some(&mut n), false), "On its way.");
         assert_eq!(teller.tell(&mut n), (vec![], None));
         assert_eq!(teller.waiting, [1, 2]);
     }

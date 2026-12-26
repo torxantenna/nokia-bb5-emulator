@@ -24,9 +24,27 @@ mod sound {
     }
 }
 mod terminal;
+#[cfg(not(target_os = "linux"))]
+mod osmocom {
+    /// Stands in where there is no way to Osmocom's network.
+    pub struct Osmocom;
+    impl Osmocom {
+        pub fn open() -> std::io::Result<Osmocom> {
+            Err(std::io::Error::other("it runs on Linux only"))
+        }
+        pub fn exchange(&mut self, _: &mut bb5_core::Machine) -> Option<u64> {
+            None
+        }
+    }
+    pub fn attach(_: &mut bb5_core::Machine) {}
+}
+#[cfg(not(target_os = "linux"))]
+use osmocom::{attach, Osmocom};
 
 use bb5_core::controls::{Key, CONTROLS};
 use bb5_core::frontend::{describe, local_time, restart_with, resume, switch_on, Line, Pace, Slots};
+#[cfg(target_os = "linux")]
+use bb5_core::osmocom::{attach, Osmocom};
 use bb5_core::microphone::Clip;
 use bb5_core::network::Settings;
 use bb5_core::sim::Sim;
@@ -34,6 +52,7 @@ use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use picture::{Picture, HEIGHT, WIDTH};
+use std::fs::File;
 use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -50,6 +69,7 @@ use winit::window::{Window, WindowId};
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
                    [--camera PICTURE] [--microphone FILE.wav] 
                    [--network NAME[:STRENGTH] | --network none] [--caller NUMBER]
+                   [--phone NAME] [--osmocom]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
@@ -76,6 +96,12 @@ the number given with --caller or else from a withheld one. No call ever leaves 
 Texts from the phone appear in the terminal this was started from. To text the phone, type there:
 text 5551234 Words, or with a name in quotes: text \"My Bank\" Words.
 
+--phone gives the phone a name, for several phones with the same firmware. Each has a window, a SIM card
+with a subscriber number of its own, and files of its own: FIRMWARE.NAME.phone, .sim and .card.
+
+--osmocom turns the phone to Osmocom's network on this computer, which osmocom/network starts, instead
+of the made-up one (Linux only). Phones there can call and text each other. Nothing is transmitted.
+
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
       Ctrl+I SIM card out or in | Ctrl+P charger in or out | Ctrl+up, down: battery fuller, emptier
@@ -83,6 +109,7 @@ Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: of
       Ctrl+L call the phone | Ctrl+A answer, Ctrl+B busy, Ctrl+H hang up at the other end";
 
 const BUSY: &str = "There is a call already.";
+const NO_OSMOCOM: &str = "Osmocom's network does not run; osmocom/network start starts it.";
 
 /// The firmware's key for a key on the keyboard.
 fn control(key: &Pressed) -> Option<&'static str> {
@@ -117,10 +144,37 @@ struct Wishes {
     camera: Option<PathBuf>,
     microphone: Option<PathBuf>,
     network: Option<Settings>,
+    osmocom: bool,
+    /// The phone's name, for one of several.
+    name: Option<String>,
+}
+
+/// Whether a phone can have this name, which becomes part of the names of its files.
+fn fit(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 40 && name != "unreadable" && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The file of this kind that belongs to a phone, next to the firmware.
+fn own_file(firmware: &Path, name: Option<&str>, kind: &str) -> PathBuf {
+    firmware.with_extension(name.map_or(kind.into(), |name| format!("{name}.{kind}")))
+}
+
+/// A new SIM card. A phone with a name gets a subscriber number of its own, by chance.
+fn new_sim(name: Option<&str>) -> Sim {
+    use std::hash::{BuildHasher, RandomState};
+    match name {
+        Some(name) => Sim::with_subscriber(RandomState::new().hash_one(name)),
+        None => Sim::new(),
+    }
 }
 
 struct Phone {
-    firmware: PathBuf,
+    name: Option<String>,
+    /// Where it is saved.
+    file: PathBuf,
+    /// Held while a phone with a name is open, so that no other window writes its files.
+    _lock: Option<File>,
+    osmocom: Option<Osmocom>,
     /// Where the memory card is kept; there may be none yet.
     card: PathBuf,
     sim: PathBuf,
@@ -133,20 +187,24 @@ struct Phone {
 
 impl Phone {
     fn open(firmware: &Path, new: bool, wishes: Wishes) -> Result<(Phone, String), String> {
+        let name = wishes.name.as_deref();
+        let file = own_file(firmware, name, "phone");
+        let lock = name.map(|name| lock(&own_file(firmware, Some(name), "lock"), name)).transpose()?;
+        let osmocom = wishes.osmocom.then(Osmocom::open).transpose().map_err(|e| format!("No way to Osmocom's network: {e}"))?;
         let zip = std::fs::read(firmware).map_err(|e| format!("{}: {e}", firmware.display()))?;
         let package = Package::from_zip(&zip).map_err(|e| e.to_string())?;
         let set = package.select(None).ok_or("this file holds no complete firmware")?;
         let flash = set.flash(64 << 20).map_err(|e| e.to_string())?;
         // A card that cannot be read is an error, so that nothing ever writes over it.
-        let own = firmware.with_extension("card");
+        let own = own_file(firmware, name, "card");
         let card = if wishes.card.is_some() || own.exists() { Some(bb5_card::open(wishes.card.as_ref().unwrap_or(&own))?) } else { None };
-        let own_sim = firmware.with_extension("sim");
+        let own_sim = own_file(firmware, name, "sim");
         let sim = if wishes.sim.is_some() || own_sim.exists() { Some(open_sim(wishes.sim.as_ref().unwrap_or(&own_sim))?) } else { None };
         let mut slots = Slots { card, sim };
         let mut spare = if wishes.no_sim { slots.sim.take() } else { None };
         let mut note = String::new();
         let mut machine = Machine::new(flash.bytes.clone());
-        let saved = std::fs::read(firmware.with_extension("phone")).ok().filter(|_| !new);
+        let saved = std::fs::read(&file).ok().filter(|_| !new);
         let mut continued = false;
         if let Some(saved) = saved {
             match resume(&mut machine, &saved, &mut slots) {
@@ -165,8 +223,8 @@ impl Phone {
                 }
                 Err(e) => {
                     // Keep what could not be read; closing the window would replace it.
-                    let aside = firmware.with_extension("unreadable.phone");
-                    std::fs::rename(firmware.with_extension("phone"), &aside).map_err(|e| e.to_string())?;
+                    let aside = file.with_extension("unreadable.phone");
+                    std::fs::rename(&file, &aside).map_err(|e| e.to_string())?;
                     note = format!("Saved phone not used ({e}); it is now {}", aside.display());
                     machine = Machine::new(flash.bytes);
                 }
@@ -174,7 +232,7 @@ impl Phone {
         }
         if !continued {
             if slots.sim.is_none() && !wishes.no_sim {
-                slots.sim = Some(Sim::new());
+                slots.sim = Some(new_sim(name));
             }
             slots.fit(&mut machine);
             // Has no effect on a phone that has stored anything.
@@ -184,8 +242,11 @@ impl Phone {
         if let Some(settings) = wishes.network {
             machine.soc.with_network(|n, _| n.set(settings));
         }
+        if osmocom.is_some() {
+            attach(&mut machine);
+        }
         let (card, sim) = (wishes.card.unwrap_or(own), wishes.sim.unwrap_or(own_sim));
-        Ok((Phone { firmware: firmware.into(), card, sim, spare, machine, pace: Pace::default(), crashed: false }, note))
+        Ok((Phone { name: wishes.name, file, _lock: lock, osmocom, card, sim, spare, machine, pace: Pace::default(), crashed: false }, note))
     }
 
     fn restart(&mut self) {
@@ -201,7 +262,7 @@ impl Phone {
         if out {
             self.spare = slots.sim.take();
         } else {
-            slots.sim = Some(self.spare.take().unwrap_or_default());
+            slots.sim = Some(self.spare.take().unwrap_or_else(|| new_sim(self.name.as_deref())));
         }
         restart_with(&mut self.machine, slots);
         self.crashed = false;
@@ -216,7 +277,7 @@ impl Phone {
         let mut slots = Slots::take(&mut self.machine);
         let mut said = Vec::new();
         for file in &contacts {
-            let sim = slots.sim.get_or_insert_with(|| self.spare.take().unwrap_or_default());
+            let sim = slots.sim.get_or_insert_with(|| self.spare.take().unwrap_or_else(|| new_sim(self.name.as_deref())));
             said.push(match std::fs::read(file) {
                 Ok(bytes) => sim.import(&bytes).to_string(),
                 Err(e) => format!("{}: {e}", file.display()),
@@ -263,7 +324,17 @@ impl Phone {
         if let Some(sim) = self.machine.soc.simif.sim.as_ref().or(self.spare.as_ref()) {
             replace(&self.sim, &sim.to_bytes())?;
         }
-        replace(&self.firmware.with_extension("phone"), &self.machine.save())
+        replace(&self.file, &self.machine.save())
+    }
+}
+
+/// Make sure that this window is the only one with the phone of this name, for as long as the result is kept.
+fn lock(path: &Path, name: &str) -> Result<File, String> {
+    let file = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(format!("The phone {name} is open in another window.")),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: {e}", path.display())),
     }
 }
 
@@ -335,7 +406,9 @@ impl App {
         self.close();
         let camera = self.wishes.camera.take();
         let microphone = self.wishes.microphone.take();
-        match Phone::open(firmware, new, std::mem::take(&mut self.wishes)) {
+        // The cards were for the first firmware only.
+        let next = Wishes { osmocom: self.wishes.osmocom, name: self.wishes.name.clone(), ..Default::default() };
+        match Phone::open(firmware, new, std::mem::replace(&mut self.wishes, next)) {
             Ok((phone, note)) => {
                 self.teller = terminal::Teller::new(&phone.machine.soc.dsp.network);
                 self.phone = Some(phone);
@@ -437,6 +510,10 @@ impl App {
             return false;
         }
         let Some(phone) = &mut self.phone else { return true };
+        if phone.osmocom.is_some() && key != "n" {
+            self.message = terminal::OSMOCOM.into();
+            return true;
+        }
         let line = Line::of(&phone.machine);
         let caller = self.caller.clone();
         phone.machine.soc.with_network(|n, now| match key.as_str() {
@@ -465,10 +542,11 @@ impl App {
         let mut said = Vec::new();
         for line in self.terminal.try_iter() {
             let Some(phone) = &mut self.phone else {
-                said.push(terminal::act(&line, None));
+                said.push(terminal::act(&line, None, false));
                 continue;
             };
-            said.push(phone.machine.soc.with_network(|n, _| terminal::act(&line, Some(n))));
+            let osmocom = phone.osmocom.is_some();
+            said.push(phone.machine.soc.with_network(|n, _| terminal::act(&line, Some(n), osmocom)));
         }
         if let Some(phone) = &mut self.phone {
             let (news, to) = self.teller.tell(&mut phone.machine.soc.dsp.network);
@@ -612,16 +690,27 @@ impl ApplicationHandler for App {
         }
         self.texts();
         let line = self.phone.as_ref().filter(|p| !p.crashed).map(|p| Line::of(&p.machine)).filter(|l| l.hang_up);
-        let title = match (line, &self.texted) {
-            (Some(line), _) => format!("Nokia 6555: {}", line.text.trim_end_matches('.')),
-            (None, Some(to)) => format!("Nokia 6555: Text to {to}"),
-            _ => "Nokia 6555".into(),
+        let mut title = match self.phone.as_ref().and_then(|p| p.name.as_ref()) {
+            Some(name) => format!("Nokia 6555 {name}"),
+            None => "Nokia 6555".into(),
         };
+        match (line, &self.texted) {
+            (Some(line), _) => title += &format!(": {}", line.text.trim_end_matches('.')),
+            (None, Some(to)) => title += &format!(": Text to {to}"),
+            _ => {}
+        }
         if let (true, Some((window, _))) = (title != self.title, &self.window) {
             window.set_title(&title);
             self.title = title;
             if self.message == BUSY {
                 self.message.clear();
+            }
+        }
+        if let Some(outside) = self.phone.as_ref().and_then(|p| p.machine.soc.dsp.outside.as_ref()) {
+            if outside.alive() && self.message == NO_OSMOCOM {
+                self.message.clear();
+            } else if !outside.alive() && self.message.is_empty() {
+                self.message = NO_OSMOCOM.into();
             }
         }
         self.hear();
@@ -630,7 +719,11 @@ impl ApplicationHandler for App {
         if let Some(phone) = &mut self.phone {
             if !phone.crashed {
                 let began = self.began;
-                let stop = phone.pace.run(&mut phone.machine, 12.0, || began.elapsed().as_secs_f64() * 1000.0);
+                let now = || began.elapsed().as_secs_f64() * 1000.0;
+                let stop = match &mut phone.osmocom {
+                    Some(osmocom) => phone.pace.run_with(&mut phone.machine, 12.0, now, |m| osmocom.exchange(m)),
+                    None => phone.pace.run(&mut phone.machine, 12.0, now),
+                };
                 phone.crashed = !matches!(stop, Stop::Budget | Stop::PowerOff);
                 // Collected for the command line's reports only; they would grow without end here.
                 phone.machine.soc.dsp.log.clear();
@@ -679,6 +772,14 @@ fn main() {
         match arg.to_str() {
             Some("--new") => new = true,
             Some("--no-sim") => wishes.no_sim = true,
+            Some("--osmocom") => wishes.osmocom = true,
+            Some("--phone") => match args.next().and_then(|a| a.into_string().ok()) {
+                Some(name) if fit(&name) => wishes.name = Some(name),
+                _ => {
+                    eprintln!("bb5-desktop: a phone's name has letters, digits, - and _ only.");
+                    std::process::exit(1);
+                }
+            },
             Some(what @ ("--card" | "--sim" | "--camera" | "--microphone")) => {
                 let to = match what {
                     "--sim" => &mut wishes.sim,
@@ -739,5 +840,36 @@ fn main() {
     if let Err(e) = EventLoop::new().and_then(|events| events.run_app(&mut app)) {
         eprintln!("bb5-desktop: {e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_stay_in_the_folder() {
+        for wrong in ["", ".", "..", "a/b", "../a", "a\\b", "a.b", "unreadable", "a b", "a\0"] {
+            assert!(!fit(wrong), "{wrong}");
+        }
+        assert!(fit("anna") && fit("Bj\u{f6}rn-2_"));
+        assert_eq!(own_file(Path::new("/a/RM-289.zip"), Some("anna"), "sim"), Path::new("/a/RM-289.anna.sim"));
+        assert_eq!(own_file(Path::new("/a/RM-289.zip"), None, "sim"), Path::new("/a/RM-289.sim"));
+    }
+
+    #[test]
+    fn one_window_for_a_phone() {
+        let path = std::env::temp_dir().join(format!("bb5-{}.lock", std::process::id()));
+        let first = lock(&path, "anna").unwrap();
+        assert_eq!(lock(&path, "anna").unwrap_err(), "The phone anna is open in another window.");
+        drop(first);
+        lock(&path, "anna").unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn named_phones_have_cards_of_their_own() {
+        assert!(new_sim(None).fingerprint() == Sim::new().fingerprint());
+        assert!(new_sim(Some("anna")).fingerprint() != new_sim(Some("anna")).fingerprint());
     }
 }
