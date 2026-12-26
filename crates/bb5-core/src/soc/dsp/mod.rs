@@ -8,6 +8,7 @@
 use crate::network::{self, Message, Network};
 use crate::state::{read, Error, State};
 mod audio;
+mod radio;
 
 use std::collections::VecDeque;
 
@@ -93,6 +94,7 @@ pub struct Dsp {
     audio: audio::Audio,
     /// Answers for the mobile network, and sends across this link what it has to say.
     pub network: Network,
+    radio: radio::Radio,
     /// The phone is shaking.
     pub vibrating: bool,
     /// Phonet messages, both ways: cycle, from the MCU, bytes.
@@ -191,9 +193,14 @@ impl Dsp {
                 while let Some(cell) = self.take(iram) {
                     self.receive(cell, now, sdram);
                 }
+                let level = self.network.level();
                 if self.network.due().is_some_and(|due| due <= now) {
                     let news = self.network.step(now);
                     self.tell(news, now);
+                }
+                if let Some(gsm) = &mut self.network.gsm {
+                    let news = self.radio.step(gsm, level, now);
+                    self.later.extend(news.into_iter().map(|m| (now, m)));
                 }
                 self.audio.record(now, sdram, self.pool.0);
                 let (ready, later) = std::mem::take(&mut self.later).into_iter().partition(|(at, _)| *at <= now);
@@ -202,7 +209,7 @@ impl Dsp {
                     self.send(&bytes, now, sdram);
                 }
                 self.flush(iram);
-                if let Some(at) = self.later.iter().map(|(at, _)| *at).chain(self.network.due()).min() {
+                if let Some(at) = self.later.iter().map(|(at, _)| *at).chain(self.network.due()).chain(self.radio.due()).min() {
                     self.wake(at);
                 }
             }
@@ -254,6 +261,13 @@ impl Dsp {
         self.log.push((now, true, bytes.clone()));
         if let Some(&[_, on, high, low]) = bytes.get(6..).and_then(|b| b.strip_prefix(&VIBRATE)) {
             self.vibrating = bytes[3] == AUDIO && on != 0 && i16::from_be_bytes([high, low]) > 0;
+        }
+        let level = self.network.level();
+        if let Some(gsm) = self.network.gsm.as_mut().filter(|_| radio::Radio::takes(&bytes)) {
+            let answers = self.radio.receive(&bytes, gsm, level, now);
+            self.later.extend(answers);
+            self.wake(now + LATENCY);
+            return;
         }
         match bytes[..] {
             [_, _, _, network::CALLS | network::NETWORK | network::TEXTS, ..] => {
@@ -320,7 +334,7 @@ impl State for Link {
         Ok(())
     }
 }
-crate::state::state!(Dsp { link, due, ringing, pool, outgoing, later, next_buffer, audio, network, vibrating } skip { log });
+crate::state::state!(Dsp { link, due, ringing, pool, outgoing, later, next_buffer, audio, network, radio, vibrating } skip { log });
 
 #[cfg(test)]
 mod tests {

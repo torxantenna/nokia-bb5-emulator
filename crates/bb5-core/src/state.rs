@@ -56,6 +56,30 @@ macro_rules! state {
 }
 pub(crate) use state;
 
+/// An enumeration without contents, saved as the place of its value in the list. The first is the default.
+macro_rules! numbered {
+    ($(#[$about:meta])* $t:ident { $first:ident $(, $other:ident)* $(,)? }) => {
+        $(#[$about])*
+        #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+        pub enum $t {
+            #[default]
+            $first,
+            $($other,)*
+        }
+        impl crate::state::State for $t {
+            fn save(&self, out: &mut Vec<u8>) {
+                out.push(*self as u8);
+            }
+            fn load(&mut self, from: &mut &[u8]) -> Result<(), crate::state::Error> {
+                let number: u8 = crate::state::read(from)?;
+                *self = *[$t::$first, $($t::$other),*].get(number as usize).ok_or(crate::state::Error::Damaged)?;
+                Ok(())
+            }
+        }
+    };
+}
+pub(crate) use numbered;
+
 macro_rules! numbers {
     ($($t:ty)*) => { $(
         impl State for $t {
@@ -182,10 +206,10 @@ pub fn hash(mut h: u64, bytes: &[u8]) -> u64 {
 pub const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Raise when the saved fields change.
-const MAGIC: &[u8; 8] = b"BB5STA12";
+const MAGIC: &[u8; 8] = b"BB5STA13";
 /// Earlier formats, of which `unpack_flash` still reads the beginning.
-const EARLIER: [&[u8; 8]; 9] =
-    [b"BB5STA03", b"BB5STA04", b"BB5STA05", b"BB5STA06", b"BB5STA07", b"BB5STA08", b"BB5STA09", b"BB5STA10", b"BB5STA11"];
+const EARLIER: [&[u8; 8]; 10] =
+    [b"BB5STA03", b"BB5STA04", b"BB5STA05", b"BB5STA06", b"BB5STA07", b"BB5STA08", b"BB5STA09", b"BB5STA10", b"BB5STA11", b"BB5STA12"];
 const PAGE: usize = 256;
 
 /// Wrap saved fields for storage. Empty pages, most of the RAM, take a byte.

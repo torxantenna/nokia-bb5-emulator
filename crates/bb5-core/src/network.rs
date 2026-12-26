@@ -4,6 +4,7 @@
 //!
 //! `Hle::route` sends the phone's questions here, across the link to the DSP, and passes the answers on.
 
+use crate::gsm::{calls, Gsm};
 use crate::soc::timer::CPU_HZ;
 use crate::state::state;
 use crate::text::{self, Part};
@@ -100,7 +101,7 @@ const WAITING: usize = 20;
 const DIGITS: usize = 20;
 const NAME: usize = 20;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug, Default)]
 #[repr(u8)]
 pub enum Stage {
     #[default]
@@ -204,6 +205,8 @@ pub struct Network {
     messaging: Option<[u8; 2]>,
     /// Parts from the phone of which others are missing.
     arrived: VecDeque<Part>,
+    /// The network that takes the place of all this, below the phone's own software.
+    pub gsm: Option<Gsm>,
     /// Goes up when the conversation changes.
     pub news: u32,
     /// Log messages to standard error.
@@ -273,6 +276,7 @@ impl Network {
         Network {
             settings: self.settings.clone(),
             servers: self.servers,
+            gsm: self.gsm.as_ref().map(|g| g.restarted()),
             texts: self.texts.clone(),
             last: self.last,
             parts: self.parts.clone(),
@@ -287,15 +291,18 @@ impl Network {
     }
 
     pub fn stage(&self) -> Stage {
-        self.stage
+        self.gsm.as_ref().map_or(self.stage, |g| g.call().map_or(Stage::None, |c| c.stage))
     }
 
     pub fn incoming(&self) -> bool {
-        self.incoming
+        self.gsm.as_ref().map_or(self.incoming, |g| g.call().is_some_and(|c| c.incoming))
     }
 
     /// The number at the other end of the call; empty if withheld.
     pub fn number(&self) -> String {
+        if let Some(gsm) = &self.gsm {
+            return gsm.call().map_or(String::new(), |c| c.number.clone());
+        }
         let Some((head, wide)) = self.address.split_first_chunk::<4>() else { return String::new() };
         let text = char::decode_utf16(wide.chunks_exact(2).take(head[3] as usize).map(|c| u16::from_be_bytes([c[0], c[1]])));
         let plus = (head[0] & 0x70 == 0x10).then_some('+');
@@ -343,6 +350,11 @@ impl Network {
         if settings == self.settings {
             return Vec::new();
         }
+        if let Some(gsm) = &mut self.gsm {
+            gsm.rename(&settings.name);
+            self.settings = settings;
+            return Vec::new();
+        }
         let mut out = if settings.on { Vec::new() } else { self.end(HUNG_UP, now) };
         if self.settings.on && settings.on && settings.name != self.settings.name {
             // The phone looks at the name only when it finds a network.
@@ -352,6 +364,12 @@ impl Network {
         out.push(news(NETWORK, STATUS_NEWS, &self.status()));
         out.push(news(NETWORK, STRENGTH_NEWS, &self.strength()));
         out
+    }
+
+    /// How well the cell is heard, in dBm, if there is one: from what the phone only just
+    /// keeps to a little more than it takes for all bars.
+    pub fn level(&self) -> Option<i8> {
+        self.settings.on.then(|| (self.settings.strength as i32 * 26 / 100 - 103) as i8)
     }
 
     fn status(&self) -> Vec<u8> {
@@ -462,12 +480,19 @@ impl Network {
     }
 
     pub fn due(&self) -> Option<u64> {
+        if let Some(gsm) = &self.gsm {
+            return gsm.due();
+        }
         self.progress.into_iter().chain(self.found).chain(self.texts_due()).min()
     }
 
     /// Something was due: an outgoing call gets on its way, then rings at the other end; for an
     /// incoming one the phone rings.
     pub fn step(&mut self, now: u64) -> Vec<Message> {
+        if let Some(gsm) = &mut self.gsm {
+            gsm.step(now);
+            return Vec::new();
+        }
         if self.found.is_some_and(|at| at <= now) {
             self.found = None;
             return vec![news(NETWORK, STATUS_NEWS, &self.status())];
@@ -628,6 +653,10 @@ impl Network {
         if !self.settings.on || self.stage != Stage::None {
             return Vec::new();
         }
+        if let Some(gsm) = &mut self.gsm {
+            gsm.ring(&digits(number), now);
+            return Vec::new();
+        }
         (self.address, self.incoming) = (address(number), true);
         self.about.clear();
         let mut from = MODE.to_vec();
@@ -644,6 +673,10 @@ impl Network {
 
     /// The other end takes the phone's call.
     pub fn answer(&mut self, now: u64) -> Vec<Message> {
+        if let Some(gsm) = &mut self.gsm {
+            gsm.answer();
+            return Vec::new();
+        }
         if self.incoming || !matches!(self.stage, Stage::Created | Stage::Proceeding | Stage::RingingThere) {
             return Vec::new();
         }
@@ -653,11 +686,19 @@ impl Network {
 
     /// The other end is busy with somebody else.
     pub fn busy(&mut self, now: u64) -> Vec<Message> {
+        if let Some(gsm) = self.gsm.as_mut().filter(|g| g.call().is_some_and(|c| !c.incoming && c.stage != Stage::Connected)) {
+            gsm.end(calls::BUSY, now);
+            return Vec::new();
+        }
         if self.incoming || self.stage == Stage::Connected { Vec::new() } else { self.end(BUSY, now) }
     }
 
     /// The other end hangs up, or stops calling.
     pub fn hang_up(&mut self, now: u64) -> Vec<Message> {
+        if let Some(gsm) = &mut self.gsm {
+            gsm.end(calls::HUNG_UP, now);
+            return Vec::new();
+        }
         self.end(HUNG_UP, now)
     }
 }
@@ -698,7 +739,7 @@ impl crate::state::State for Fate {
     }
 }
 state!(Network {
-    settings, stage, incoming, address, about, since, progress, found, servers, texts, last, parts, tries, next, messaging, arrived, news
+    settings, stage, incoming, address, about, since, progress, found, servers, texts, last, parts, tries, next, messaging, arrived, gsm, news
 } skip { verbose });
 
 #[cfg(test)]

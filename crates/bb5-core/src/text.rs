@@ -73,23 +73,36 @@ fn unpack(bytes: &[u8], count: usize) -> Vec<u8> {
     (0..count).map(|i| ((b(i * 7 / 8) | b(i * 7 / 8 + 1) << 8) >> (i * 7 % 8)) as u8 & 0x7f).collect()
 }
 
+/// Words in the seven-bit alphabet, if it has all their characters, and how many places they take.
+pub fn narrow(words: &str) -> Option<(Vec<u8>, usize)> {
+    let codes = words.chars().map(septets).collect::<Option<Vec<_>>>()?.concat();
+    Some((pack(&codes, 0), codes.len()))
+}
+
 /// Two digits in a byte, the first one low.
-fn swapped(digits: &str) -> Vec<u8> {
+pub fn swapped(digits: &str) -> Vec<u8> {
     let codes: Vec<u8> = digits.chars().filter_map(|c| "0123456789*#".find(c)).map(|i| i as u8).collect();
     codes.chunks(2).map(|c| c[0] | c.get(1).unwrap_or(&0xf) << 4).collect()
+}
+
+/// A number of this kind as it is written, from two digits in a byte.
+pub fn number(kind: u8, digits: &[u8]) -> String {
+    let plus = (kind & 0x70 == 0x10).then_some('+');
+    // An odd number of digits ends with a filler.
+    let codes = digits.iter().flat_map(|b| [b & 0xf, b >> 4]).filter(|c| *c != 0xf);
+    plus.into_iter().chain(codes.map(|c| b"0123456789*#abc"[c as usize] as char)).collect()
 }
 
 /// Who a text is from, in the network's form.
 fn sender(from: &str) -> Result<Vec<u8>, &'static str> {
     let from = from.trim();
     if from.chars().any(char::is_alphabetic) {
-        let name: Vec<u8> = from.chars().map(septets).collect::<Option<Vec<_>>>().ok_or("A name to send from can have Latin letters, digits and common signs only.")?.concat();
-        if name.len() > NAME {
+        let (packed, length) = narrow(from).ok_or("A name to send from can have Latin letters, digits and common signs only.")?;
+        if length > NAME {
             return Err("A sender's name has 11 characters at most.");
         }
-        let packed = pack(&name, 0);
         // The length counts half bytes in use.
-        return Ok([&[(name.len() * 7).div_ceil(4) as u8, WORDS], &packed[..]].concat());
+        return Ok([&[(length * 7).div_ceil(4) as u8, WORDS], &packed[..]].concat());
     }
     let digits: String = from.chars().filter(|c| c.is_ascii_digit() || matches!(c, '*' | '#')).collect();
     match digits.len() {
@@ -185,9 +198,7 @@ pub fn submitted(message: &[u8]) -> Option<Part> {
         return None;
     }
     let (address, rest) = rest.split_at_checked(digits.div_ceil(2) as usize)?;
-    let plus = (kind & 0x70 == 0x10).then_some('+');
-    let codes = address.iter().flat_map(|b| [b & 0xf, b >> 4]).take(digits as usize);
-    let to = plus.into_iter().chain(codes.map(|c| b"0123456789*#abc?"[c as usize] as char)).collect();
+    let to = number(kind, address);
     // How long the network may keep trying takes 0, 1 or 7 bytes.
     let validity = [0, 7, 1, 7][(first >> 3 & 3) as usize];
     let ([_, alphabet], rest) = rest.split_first_chunk::<2>()?;
