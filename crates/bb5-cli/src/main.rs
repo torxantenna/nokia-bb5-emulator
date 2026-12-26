@@ -153,7 +153,7 @@ enum Input {
     /// Call the phone from this number.
     Ring(String),
     /// The other end of a call does something.
-    Far(fn(&mut Network) -> Vec<Message>),
+    Far(fn(&mut Network, u64) -> Vec<Message>),
     CardOut,
     /// Put a card in: this one, or the one taken out.
     CardIn(Option<bb5_core::soc::sd::Card>),
@@ -299,9 +299,8 @@ fn run() -> Result<(), String> {
             "--network" => {
                 let v = value()?;
                 let (what, at) = v.rsplit_once('@').unwrap_or((&v, "0"));
-                let (name, strength) = what.split_once(':').unwrap_or((what, "100"));
-                let strength = strength.parse().ok().filter(|&s| s <= 100).ok_or("--network NAME[:STRENGTH][@SECONDS]")?;
-                inputs.push((cycles(at)?, Input::Network(Settings { on: what != "none", strength, name: name.into() })));
+                let settings = Settings::parse(what).ok_or("--network NAME[:STRENGTH][@SECONDS]")?;
+                inputs.push((cycles(at)?, Input::Network(settings)));
             }
             "--ring" => {
                 let v = value()?;
@@ -421,7 +420,7 @@ fn run() -> Result<(), String> {
                 Input::Charger(plugged) => m.soc.set_charger(plugged),
                 Input::Network(settings) => m.soc.with_network(|n, now| n.set(settings, now)),
                 Input::Ring(number) => m.soc.with_network(|n, now| n.ring(&number, now)),
-                Input::Far(act) => m.soc.with_network(|n, _| act(n)),
+                Input::Far(act) => m.soc.with_network(act),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),
                 Input::CardIn(other) => {
                     if let Some(card) = other.or(pulled.take()) {

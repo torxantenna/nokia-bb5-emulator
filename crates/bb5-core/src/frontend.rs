@@ -1,5 +1,6 @@
 //! What the browser and desktop front ends have in common.
 
+use crate::network::Stage;
 use crate::sim::Sim;
 use crate::soc::sd::Card;
 use crate::soc::timer::CPU_HZ;
@@ -64,6 +65,55 @@ impl Looks {
             battery: cbus.battery.percent() as u8,
             charger: cbus.charger(),
             camera: !cbus.off && m.soc.camera_in_use(),
+        }
+    }
+}
+
+/// What to show of the pretend network, and what the person at the other end of a call can do.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Line {
+    /// The network and the call in words.
+    pub text: String,
+    /// The other end can take the call, be busy, hang up, and call the phone.
+    pub answer: bool,
+    pub busy: bool,
+    pub hang_up: bool,
+    pub ring: bool,
+}
+
+impl Line {
+    pub fn of(m: &Machine) -> Line {
+        let network = &m.soc.dsp.network;
+        let none = |why: &str| Line { text: why.into(), ..Line::default() };
+        if m.router.is_none() {
+            return none("This firmware is not known well enough to give it a network.");
+        }
+        if m.soc.cbus.off {
+            return none("The phone is off.");
+        }
+        if m.soc.simif.sim.is_none() {
+            return none("No network without a SIM card.");
+        }
+        if !network.settings().on {
+            return none("No coverage.");
+        }
+        let stage = network.stage();
+        let number = network.number();
+        let who = if number.is_empty() { "a withheld number" } else { &number };
+        let calling = !network.incoming() && matches!(stage, Stage::Created | Stage::Proceeding | Stage::RingingThere);
+        Line {
+            text: match stage {
+                Stage::None => "No call.".into(),
+                Stage::Created | Stage::Proceeding => format!("Calling {who}."),
+                Stage::RingingThere => format!("Calling {who}, where it rings."),
+                Stage::Coming | Stage::RingingHere => format!("Being called by {who}."),
+                Stage::Answered | Stage::Connected => format!("In a call with {who}."),
+            },
+            answer: calling,
+            busy: calling,
+            hang_up: stage != Stage::None,
+            // Not before the phone has started so far as to know of calls.
+            ring: stage == Stage::None && network.servers[0].is_some(),
         }
     }
 }

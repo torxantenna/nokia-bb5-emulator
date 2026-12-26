@@ -20,7 +20,7 @@ function press(name, down) {
 }
 
 const size = bytes => bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(bytes < 10 << 20 ? 1 : 0)} MB` : `${Math.ceil(bytes / 1024)} KB`;
-let hasCard = false, hasSim = false, sliding = false;
+let hasCard = false, hasSim = false, sliding = false, strengthening = false, network = {};
 
 const handle = {
   controls({ lines }) {
@@ -45,7 +45,7 @@ const handle = {
   },
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
-    $('tools').hidden = $('battery').hidden = $('camera').hidden = $('card').hidden = $('sim').hidden = false;
+    $('tools').hidden = $('battery').hidden = $('network').hidden = $('camera').hidden = $('card').hidden = $('sim').hidden = false;
     say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; it is ready in about 45 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
@@ -64,6 +64,19 @@ const handle = {
     // A telephone with this page open shakes itself; it stops by itself if the page falls silent.
     if (vibrating !== phone.classList.contains('shaking')) navigator.vibrate?.(vibrating ? 5000 : 0);
     phone.classList.toggle('shaking', vibrating);
+  },
+  network({ on, strength, name, state, can }) {
+    network = { on, strength, name };
+    $('network-state').textContent = state;
+    $('network-on').textContent = on ? 'Turn network off' : 'Turn network on';
+    $('network-settings').hidden = !on;
+    if (!strengthening) $('network-strength').value = strength;
+    if (document.activeElement !== $('network-name')) $('network-name').value = name;
+    $('ring').hidden = !(can & 8);
+    $('far-end').hidden = !(can & 7);
+    $('answer').hidden = !(can & 1);
+    $('busy').hidden = !(can & 2);
+    $('hang-up').hidden = !(can & 4);
   },
   state: ({ message }) => say(message || 'The phone is on.'),
   note: ({ message }) => say(message),
@@ -246,6 +259,28 @@ $('battery-level').oninput = ({ target }) => {
   send('battery', { percent: +target.value });
 };
 $('battery-level').onchange = () => { sliding = false; };
+const setNetwork = change => {
+  network = { ...network, ...change };
+  send('network', network);
+};
+$('network-on').onclick = () => setNetwork({ on: !network.on });
+$('network-strength').oninput = ({ target }) => {
+  strengthening = true;
+  setNetwork({ strength: +target.value });
+};
+$('network-strength').onchange = () => { strengthening = false; };
+$('network-settings').onsubmit = event => {
+  event.preventDefault();
+  $('network-name').blur();
+};
+$('network-name').onchange = ({ target }) => setNetwork({ name: target.value });
+$('ring').onsubmit = event => {
+  event.preventDefault();
+  send('ring', { number: $('ring-number').value });
+};
+$('answer').onclick = () => send('far-end', { what: 1 });
+$('busy').onclick = () => send('far-end', { what: 2 });
+$('hang-up').onclick = () => send('far-end', { what: 4 });
 $('save').onclick = () => { say('Saving…'); send('save'); };
 document.addEventListener('visibilitychange', () => document.hidden && send('save', { quiet: true }));
 // Browsers allow sound only after the page has been used, so it starts with the first key or click.
@@ -288,8 +323,8 @@ addEventListener('keydown', event => {
   event.preventDefault();
   press(name, true);
 });
-// Else the next Enter, meant for the phone, would press the page's button again.
-addEventListener('click', event => event.detail && event.target.closest('#tools button, #charger')?.blur());
+// Else the next key, meant for the phone, would press the page's button again or move its slider.
+addEventListener('click', event => event.detail && event.target.closest('#tools button, #charger, #network button, .level')?.blur());
 addEventListener('keyup', event => named(event) && press(named(event), false));
 // A key let go while the page has no focus would stay down.
 addEventListener('blur', () => [...held].forEach(name => press(name, false)));

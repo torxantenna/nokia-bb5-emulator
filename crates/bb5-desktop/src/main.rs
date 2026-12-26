@@ -16,7 +16,8 @@ mod sound {
 }
 
 use bb5_core::controls::{Key, CONTROLS};
-use bb5_core::frontend::{describe, local_time, restart_with, resume, switch_on, Pace, Slots};
+use bb5_core::frontend::{describe, local_time, restart_with, resume, switch_on, Line, Pace, Slots};
+use bb5_core::network::Settings;
 use bb5_core::sim::Sim;
 use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
@@ -34,7 +35,7 @@ use winit::keyboard::{Key as Pressed, NamedKey};
 use winit::window::{Window, WindowId};
 
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
-                   [--camera PICTURE]
+                   [--camera PICTURE] [--network NAME[:STRENGTH] | --network none] [--caller NUMBER]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
@@ -49,10 +50,18 @@ and changes them. The SIM's PIN is 0000, and not asked for.
 The phone's camera sees a drawn landscape, or the JPEG or PNG file given with --camera. Press Ctrl+K
 and drop a picture on the window to show it another; Ctrl+K again brings the landscape back.
 
+The phone has a made-up network, named Emulator until --network names it otherwise, with a signal
+strength in percent, or takes it away. The window's title shows calls. When you call from the phone,
+Ctrl+A answers at the other end, Ctrl+B is busy there and Ctrl+H hangs up. Ctrl+L calls the phone, from
+the number given with --caller or else from a withheld one. No call ever leaves the emulator.
+
 Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: off or on)
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
       Ctrl+I SIM card out or in | Ctrl+P charger in or out | Ctrl+up, down: battery fuller, emptier
-      Ctrl+K picture for the camera";
+      Ctrl+K picture for the camera | Ctrl+N network off or on
+      Ctrl+L call the phone | Ctrl+A answer, Ctrl+B busy, Ctrl+H hang up at the other end";
+
+const BUSY: &str = "There is a call already.";
 
 /// The firmware's key for a key on the keyboard.
 fn control(key: &Pressed) -> Option<&'static str> {
@@ -85,6 +94,7 @@ struct Wishes {
     sim: Option<PathBuf>,
     no_sim: bool,
     camera: Option<PathBuf>,
+    network: Option<Settings>,
 }
 
 struct Phone {
@@ -148,6 +158,9 @@ impl Phone {
             // Has no effect on a phone that has stored anything.
             machine.set_clock(local_time());
             switch_on(&mut machine);
+        }
+        if let Some(settings) = wishes.network {
+            machine.soc.with_network(|n, now| n.set(settings, now));
         }
         let (card, sim) = (wishes.card.unwrap_or(own), wishes.sim.unwrap_or(own_sim));
         Ok((Phone { firmware: firmware.into(), card, sim, spare, machine, pace: Pace::default(), crashed: false }, note))
@@ -268,6 +281,10 @@ struct App {
     window: Option<(Rc<Window>, Surface)>,
     picture: Picture,
     message: String,
+    /// The window's title.
+    title: String,
+    /// Who Ctrl+L calls from.
+    caller: String,
     /// Keys held on the keyboard, and the one under the mouse.
     held: Vec<&'static str>,
     clicked: Option<&'static str>,
@@ -340,6 +357,37 @@ impl App {
             }
             self.press(name, down);
         }
+    }
+
+    /// What Ctrl and this key do to the network. Returns whether it is one of its keys.
+    fn network(&mut self, key: &Pressed) -> bool {
+        let Pressed::Character(key) = key else { return false };
+        if !["n", "l", "a", "b", "h"].contains(&key.as_str()) {
+            return false;
+        }
+        let Some(phone) = &mut self.phone else { return true };
+        let line = Line::of(&phone.machine);
+        let caller = self.caller.clone();
+        phone.machine.soc.with_network(|n, now| match key.as_str() {
+            "n" => {
+                let settings = n.settings().clone();
+                n.set(Settings { on: !settings.on, ..settings }, now)
+            }
+            "l" if line.ring => n.ring(&caller, now),
+            "a" => n.answer(now),
+            "b" => n.busy(now),
+            "h" => n.hang_up(now),
+            _ => Vec::new(),
+        });
+        self.message = match key.as_str() {
+            "n" if phone.machine.soc.dsp.network.settings().on => "The phone has a network.".into(),
+            "n" => "The phone has no network.".into(),
+            "l" if !line.ring && line.hang_up => BUSY.into(),
+            "l" if !line.ring && line.text == "No call." => "The phone is still starting.".into(),
+            "l" if !line.ring => line.text,
+            _ => String::new(),
+        };
+        true
     }
 
     fn click(&mut self, down: bool) {
@@ -431,6 +479,7 @@ impl ApplicationHandler for App {
                         let left = battery.percent();
                         battery.set_percent(if *way == NamedKey::ArrowUp { left + 5 } else { left.saturating_sub(5) });
                     }
+                } else if self.ctrl && down && (event.repeat || self.network(&event.logical_key)) {
                 } else if self.ctrl && down {
                     if matches!(&event.logical_key, Pressed::Character(c) if c.as_str() == "r") && !event.repeat {
                         self.release_all();
@@ -459,6 +508,15 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if !self.dropped.is_empty() {
             self.take_dropped();
+        }
+        let line = self.phone.as_ref().filter(|p| !p.crashed).map(|p| Line::of(&p.machine)).filter(|l| l.hang_up);
+        let title = line.map_or("Nokia 6555".into(), |l| format!("Nokia 6555: {}", l.text.trim_end_matches('.')));
+        if let (true, Some((window, _))) = (title != self.title, &self.window) {
+            window.set_title(&title);
+            self.title = title;
+            if self.message == BUSY {
+                self.message.clear();
+            }
         }
         let mut message = &self.message;
         let stopped;
@@ -508,6 +566,7 @@ fn open_sound() -> Option<sound::Sound> {
 
 fn main() {
     let (mut open, mut new, mut wishes) = (None, false, Wishes::default());
+    let mut caller = String::new();
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -525,6 +584,20 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+            Some("--network") => {
+                wishes.network = args.next().and_then(|a| Settings::parse(a.to_str()?));
+                if wishes.network.is_none() {
+                    eprintln!("{USAGE}");
+                    std::process::exit(1);
+                }
+            }
+            Some("--caller") => match args.next().and_then(|a| a.into_string().ok()) {
+                Some(number) => caller = number,
+                None => {
+                    eprintln!("{USAGE}");
+                    std::process::exit(1);
+                }
+            },
             Some(a) if a.starts_with('-') => {
                 println!("{USAGE}");
                 std::process::exit((a != "--help" && a != "-h") as i32);
@@ -542,6 +615,8 @@ fn main() {
         window: None,
         picture: Picture::default(),
         message: String::new(),
+        title: String::new(),
+        caller,
         held: Vec::new(),
         clicked: None,
         mouse: (0.0, 0.0),

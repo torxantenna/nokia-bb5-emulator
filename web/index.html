@@ -29,9 +29,30 @@
     <div id="battery" hidden>
       <h2>Battery</h2>
       <p id="battery-state"></p>
-      <input id="battery-level" type="range" min="0" max="100" aria-label="Battery level in percent">
+      <input id="battery-level" class="level" type="range" min="0" max="100" aria-label="Battery level in percent">
       <div class="buttons"><button id="charger"></button></div>
       <p class="small">The phone measures its battery about once a minute, so its own display follows a little later. A full charge takes about two and a half hours. At about 3 % the phone switches itself off. It charges only while it is on, so raise the level here before you switch it on again.</p>
+    </div>
+    <div id="network" hidden>
+      <h2>Network</h2>
+      <p id="network-state" role="status"></p>
+      <div id="far-end" class="buttons" hidden>
+        <button id="answer">Answer</button>
+        <button id="busy">Busy</button>
+        <button id="hang-up">Hang up</button>
+      </div>
+      <form id="ring" class="fields" hidden>
+        <input id="ring-number" type="tel" placeholder="Number, or empty to withhold it" aria-label="Number that calls the phone" autocomplete="off">
+        <button>Call the phone</button>
+      </form>
+      <form id="network-settings" hidden>
+        <label for="network-strength">Signal strength</label>
+        <input id="network-strength" class="level" type="range" min="0" max="100">
+        <label for="network-name">Name</label>
+        <div class="fields"><input id="network-name" maxlength="20" autocomplete="off"></div>
+      </form>
+      <div class="buttons"><button id="network-on"></button></div>
+      <p class="small">A made-up network inside this page. Dial any number on the phone and you decide here what happens at the other end. No call ever leaves this page, not even to an emergency number, and there is no speech. The phone shows a new name after about three seconds without coverage.</p>
     </div>
     <div id="camera" hidden>
       <h2>Camera</h2>
@@ -47,7 +68,7 @@
       <h2>SIM card</h2>
       <p id="sim-state"></p>
       <ul id="contacts" hidden></ul>
-      <form id="contact">
+      <form id="contact" class="fields">
         <input id="contact-name" placeholder="Name" aria-label="Name" autocomplete="off">
         <input id="contact-number" type="tel" placeholder="Number" aria-label="Number" autocomplete="off" required>
         <button>Add contact</button>
@@ -58,7 +79,7 @@
         <button id="move-sim" hidden></button>
         <button id="new-sim">New SIM card</button>
       </div>
-      <p class="small">A made-up card for a test network, so there is no signal. Its PIN is 0000, and the phone does not ask for it until you switch that on in its security settings. Each change here starts the phone again.</p>
+      <p class="small">A made-up card for a made-up network. Its PIN is 0000, and the phone does not ask for it until you switch that on in its security settings. Each change here starts the phone again.</p>
     </div>
     <div id="card" hidden>
       <h2>Memory card</h2>

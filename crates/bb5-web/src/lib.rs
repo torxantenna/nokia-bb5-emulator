@@ -4,7 +4,8 @@
 //! that return bytes leave them in one output buffer, valid until the next call.
 
 use bb5_core::controls::CONTROLS;
-use bb5_core::frontend::{self, describe, Looks, Pace, Resumed, Slots};
+use bb5_core::frontend::{self, describe, Line, Looks, Pace, Resumed, Slots};
+use bb5_core::network::{Message, Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::scene::Picture;
 use bb5_core::soc::sd::Card;
@@ -41,6 +42,12 @@ impl Module {
         let mut slots = Slots::take(machine);
         change(&mut slots, &mut self.outside);
         frontend::restart_with(machine, slots);
+    }
+
+    fn network(&mut self, act: impl FnOnce(&mut Network, u64) -> Vec<Message>) {
+        if let Some(machine) = &mut self.machine {
+            machine.soc.with_network(act);
+        }
     }
 
     /// 1, or 0 with a message in the output.
@@ -250,6 +257,48 @@ pub unsafe extern "C" fn show_camera(width: usize, height: usize, at: *mut u8) {
             machine.soc.show_camera(picture);
         }
     })
+}
+
+/// Put the network in the output, a line each: 1 if it is on, strength in percent, name, and what it is
+/// doing. Returns what the other end can do: 1 answer, 2 be busy, 4 hang up, 8 call the phone.
+#[no_mangle]
+pub extern "C" fn network() -> u32 {
+    with(|m| {
+        let Some(machine) = &m.machine else { return 0 };
+        let (settings, line) = (machine.soc.dsp.network.settings(), Line::of(machine));
+        m.output = format!("{}\n{}\n{}\n{}", settings.on as u8, settings.strength, settings.name, line.text).into_bytes();
+        line.answer as u32 | (line.busy as u32) << 1 | (line.hang_up as u32) << 2 | (line.ring as u32) << 3
+    })
+}
+
+/// # Safety
+/// See `take`; the name is UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn network_set(on: u32, strength: u32, name: *mut u8, length: usize) {
+    let name = String::from_utf8_lossy(&take(name, length)).into_owned();
+    with(|m| m.network(|n, now| n.set(Settings { on: on != 0, strength: strength.min(100) as u8, name }, now)));
+}
+
+/// Call the phone from this number, or from a withheld one if it is empty.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn ring(number: *mut u8, length: usize) {
+    let number = String::from_utf8_lossy(&take(number, length)).into_owned();
+    with(|m| m.network(|n, now| n.ring(&number, now)));
+}
+
+/// What the other end of a call does: 1 answers, 2 is busy, 4 hangs up.
+#[no_mangle]
+pub extern "C" fn far_end(what: u32) {
+    with(|m| {
+        m.network(|n, now| match what {
+            1 => n.answer(now),
+            2 => n.busy(now),
+            _ => n.hang_up(now),
+        })
+    });
 }
 
 #[no_mangle]

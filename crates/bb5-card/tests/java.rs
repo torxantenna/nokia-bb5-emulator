@@ -53,8 +53,8 @@ fn runs_a_program_from_the_card() {
     frontend::switch_on(&mut m);
     run_to(&mut m, 46.0);
 
-    // Menu, My Stuff, Games & Apps, MEMORY CARD, Games, the program.
-    for key in ["select", "right", "right", "select", "down", "select", "select", "select"] {
+    // The first key only hides the name of the network. Menu, My Stuff, Games & Apps, MEMORY CARD, Games, the program.
+    for key in ["end", "select", "right", "right", "select", "down", "select", "select", "select"] {
         tap(&mut m, key);
     }
     assert!(!shows_bars(&m));

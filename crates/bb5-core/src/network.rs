@@ -7,7 +7,8 @@
 use crate::soc::timer::CPU_HZ;
 use crate::state::state;
 
-/// Phonet resources, and the objects that serve them.
+/// Phonet resources, and the objects that serve them in 03.43. Another firmware may number them
+/// otherwise, which `Hle::route` makes up for.
 pub const CALLS: u8 = 0x01;
 pub const NETWORK: u8 = 0x0a;
 pub const CALL_SERVER: u8 = 0x7c;
@@ -50,7 +51,8 @@ const CAUSE: u8 = 0x08;
 const STATE: u8 = 0x0a;
 const STATE_INFO: u8 = 0x0b;
 const ABOUT: u8 = 0x0e;
-const TIMES: [u8; 8] = [0x17, 8, 6, 0, 0, 0, 0, 0];
+/// How long the call was, in seconds.
+const TIMES: u8 = 0x17;
 const FULL_INFO: u8 = 0x1d;
 /// The one call there can be, and "whichever there are" in questions.
 const ID: u8 = 1;
@@ -99,6 +101,18 @@ impl Default for Settings {
 }
 state!(Settings { on, strength, name });
 
+impl Settings {
+    /// NAME, NAME:STRENGTH or none, as command lines give it.
+    pub fn parse(text: &str) -> Option<Settings> {
+        if text == "none" {
+            return Some(Settings { on: false, ..Settings::default() });
+        }
+        let (name, strength) = text.rsplit_once(':').unwrap_or((text, "100"));
+        let strength = strength.parse().ok().filter(|&s| s <= 100)?;
+        Some(Settings { on: true, strength, name: name.into() })
+    }
+}
+
 /// A message for the phone, as it goes over the link to the DSP.
 pub type Message = Vec<u8>;
 
@@ -114,10 +128,14 @@ pub struct Network {
     /// What the phone says about the other side, with the name from its address book; to be repeated
     /// to its other parts. Empty if it says nothing.
     about: Vec<u8>,
+    /// When the call was connected.
+    since: Option<u64>,
     /// When the call moves on by itself.
     progress: Option<u64>,
     /// Lost for a moment, until then.
     found: Option<u64>,
+    /// Objects of the phone's own call and network servers, seen in its first question to each.
+    pub servers: [Option<u8>; 2],
     /// Log messages to standard error.
     pub verbose: bool,
 }
@@ -169,7 +187,7 @@ fn address(number: &str) -> Vec<u8> {
 impl Network {
     /// After the phone has started again: the settings stay, a call does not.
     pub fn restarted(&self) -> Network {
-        Network { settings: self.settings.clone(), verbose: self.verbose, ..Default::default() }
+        Network { settings: self.settings.clone(), servers: self.servers, verbose: self.verbose, ..Default::default() }
     }
 
     pub fn settings(&self) -> &Settings {
@@ -190,6 +208,15 @@ impl Network {
         let text = char::decode_utf16(wide.chunks_exact(2).take(head[3] as usize).map(|c| u16::from_be_bytes([c[0], c[1]])));
         let plus = (head[0] & 0x70 == 0x10).then_some('+');
         plus.into_iter().chain(text.map(|c| c.unwrap_or('?'))).collect()
+    }
+
+    /// The object of the phone's own server for a resource, given a message to that resource.
+    pub fn server(&mut self, resource: u8, to: [u8; 2], id: u8) -> u8 {
+        let (i, usual, question) = if resource == CALLS { (0, CALL_SERVER, STATE_GET) } else { (1, NETWORK_SERVER, STATUS_GET) };
+        if self.servers[i].is_none() && to[0] == 0 && to[1] != 0 && id == question {
+            self.servers[i] = Some(to[1]);
+        }
+        self.servers[i].unwrap_or(usual)
     }
 
     /// Whether the phone's questions of this kind come here instead of to its own server.
@@ -218,7 +245,7 @@ impl Network {
         if settings == self.settings {
             return Vec::new();
         }
-        let mut out = if settings.on { Vec::new() } else { self.end(HUNG_UP) };
+        let mut out = if settings.on { Vec::new() } else { self.end(HUNG_UP, now) };
         if self.settings.on && settings.on && settings.name != self.settings.name {
             // The phone looks at the name only when it finds a network.
             self.found = Some(now + 3 * CPU_HZ);
@@ -262,7 +289,7 @@ impl Network {
     pub fn receive(&mut self, m: &[u8], now: u64) -> Vec<Message> {
         let &[_, _, device, resource, _, _, _, object, transaction, id, ref contents @ ..] = m else { return Vec::new() };
         // The announcements of the phone's own servers end here.
-        if [CALL_SERVER, NETWORK_SERVER].contains(&object) || !self.serves(resource, id) {
+        if !self.serves(resource, id) {
             return Vec::new();
         }
         let server = if resource == CALLS { CALL_SERVER } else { NETWORK_SERVER };
@@ -309,11 +336,12 @@ impl Network {
                 let mut out = vec![answer(ANSWER + 1, &[ID, 0])];
                 out.extend(self.enter(Stage::Answered));
                 out.extend(self.enter(Stage::Connected));
+                self.since = Some(now);
                 out
             }
             RELEASE => {
                 let mut out = vec![answer(RELEASE + 1, &[&[ID, 1][..], &block(CAUSE, &BY_USER)].concat())];
-                out.extend(self.end(BY_USER));
+                out.extend(self.end(BY_USER, now));
                 out
             }
             TONE_SEND => vec![answer(TONE_SEND + 1, &[which, 0])],
@@ -362,17 +390,19 @@ impl Network {
         vec![call_news(STATE_NEWS, &[&[ID, blocks.len() as u8][..], &blocks.concat()].concat())]
     }
 
-    fn end(&mut self, cause: [u8; 2]) -> Vec<Message> {
+    fn end(&mut self, cause: [u8; 2], now: u64) -> Vec<Message> {
         if self.stage == Stage::None {
             return Vec::new();
         }
         (self.stage, self.progress) = (Stage::None, None);
+        let seconds = self.since.take().map_or(0, |since| (now - since) / CPU_HZ) as u32;
+        let times = block(TIMES, &[&[6, 0][..], &seconds.to_be_bytes()].concat());
         let cause = block(CAUSE, &cause);
         let mut out = Vec::new();
         if cause[2..4] != BY_USER {
             out.push(call_news(RELEASE_NEWS, &[&[ID, 2][..], &cause, &MODE].concat()));
         }
-        out.push(call_news(TERMINATED_NEWS, &[&[ID, 3][..], &cause, &MODE, &TIMES].concat()));
+        out.push(call_news(TERMINATED_NEWS, &[&[ID, 3][..], &cause, &MODE, &times].concat()));
         out.push(call_news(STATE_NEWS, &[&[ID, 3][..], &block(STATE, &[Stage::None as u8, 0]), &MODE, &cause].concat()));
         out.push(call_news(SERVER_NEWS, &[0, 0]));
         out
@@ -398,22 +428,22 @@ impl Network {
     }
 
     /// The other end takes the phone's call.
-    pub fn answer(&mut self) -> Vec<Message> {
+    pub fn answer(&mut self, now: u64) -> Vec<Message> {
         if self.incoming || !matches!(self.stage, Stage::Created | Stage::Proceeding | Stage::RingingThere) {
             return Vec::new();
         }
-        self.progress = None;
+        (self.progress, self.since) = (None, Some(now));
         self.enter(Stage::Connected)
     }
 
     /// The other end is busy with somebody else.
-    pub fn busy(&mut self) -> Vec<Message> {
-        if self.incoming || self.stage == Stage::Connected { Vec::new() } else { self.end(BUSY) }
+    pub fn busy(&mut self, now: u64) -> Vec<Message> {
+        if self.incoming || self.stage == Stage::Connected { Vec::new() } else { self.end(BUSY, now) }
     }
 
     /// The other end hangs up, or stops calling.
-    pub fn hang_up(&mut self) -> Vec<Message> {
-        self.end(HUNG_UP)
+    pub fn hang_up(&mut self, now: u64) -> Vec<Message> {
+        self.end(HUNG_UP, now)
     }
 }
 
@@ -442,7 +472,7 @@ impl crate::state::State for Stage {
         Ok(())
     }
 }
-state!(Network { settings, stage, incoming, address, about, progress, found } skip { verbose });
+state!(Network { settings, stage, incoming, address, about, since, progress, found, servers } skip { verbose });
 
 #[cfg(test)]
 mod tests {
@@ -503,16 +533,16 @@ mod tests {
         n.step(0);
         assert_eq!((n.stage(), n.due()), (Stage::RingingThere, None));
         assert_eq!(ask(&mut n, CALLS, STATE_GET, &[ACTIVE_ONE, 0])[0][12..14], [CAUSE, 4]);
-        n.answer();
+        n.answer(0);
         assert_eq!(ask(&mut n, CALLS, STATE_GET, &[ACTIVE_ONE, 0])[0][12..16], [STATE_INFO, 8, ID, Stage::Connected as u8]);
-        assert!(n.answer().is_empty() && n.busy().is_empty());
+        assert!(n.answer(0).is_empty() && n.busy(0).is_empty());
         assert_eq!(ask(&mut n, CALLS, TONE_SEND, &[ID, 0])[0][9], TONE_SEND + 1);
         assert_eq!(ids(&ask(&mut n, CALLS, RELEASE, &[ID, 0])), [(RELEASE + 1, false), (TERMINATED_NEWS, true), (STATE_NEWS, true), (SERVER_NEWS, true)]);
         assert_eq!(n.stage(), Stage::None);
-        assert!(n.hang_up().is_empty());
+        assert!(n.hang_up(0).is_empty());
 
         dial(&mut n);
-        let busy = n.busy();
+        let busy = n.busy(0);
         assert_eq!((busy[0][9], &busy[0][12..16]), (RELEASE_NEWS, &[CAUSE, 4, 3, 0x11][..]));
         // Switching the network off ends a call.
         dial(&mut n);
@@ -536,7 +566,7 @@ mod tests {
 
         assert_eq!(ids(&ask(&mut n, CALLS, ANSWER, &[ID, 0, 0, 0, 0, 0])), [(ANSWER + 1, false), (STATE_NEWS, true), (STATE_NEWS, true)]);
         assert_eq!(n.stage(), Stage::Connected);
-        assert_eq!(n.hang_up().len(), 4);
+        assert_eq!(n.hang_up(0).len(), 4);
         // Without a number.
         assert_eq!((n.ring("", 0)[1][11], n.number()), (1, String::new()));
     }
@@ -549,11 +579,44 @@ mod tests {
                 let mut n = Network::default();
                 n.ring("1", 0);
                 ask(&mut n, CALLS, id, &whole[..length]);
-                n.hang_up();
+                n.hang_up(0);
                 ask(&mut n, CALLS, id, &whole[..length]);
                 n.receive(&whole[..length], 0);
             }
         }
         assert_eq!(find(&[0, 1, TO, 0, 0, 0], TO), None);
+    }
+
+    #[test]
+    fn settings_from_a_command_line() {
+        let of = |text| Settings::parse(text).map(|s| (s.on, s.strength, s.name));
+        assert_eq!(of("Two words:40"), Some((true, 40, "Two words".into())));
+        assert_eq!(of("Name"), Some((true, 100, "Name".into())));
+        assert_eq!(of("none").map(|s| s.0), Some(false));
+        assert_eq!(of("Name:101"), None);
+    }
+
+    #[test]
+    fn learns_the_servers_numbers_from_questions() {
+        let mut n = Network::default();
+        // An announcement tells nothing, nor does a question to nobody in particular.
+        assert_eq!(n.server(NETWORK, [0, 0x15], STATUS_NEWS), NETWORK_SERVER);
+        assert_eq!(n.server(NETWORK, [0, 0], STATUS_GET), NETWORK_SERVER);
+        assert_eq!(n.server(NETWORK, [0, 0x7f], STATUS_GET), 0x7f);
+        assert_eq!(n.server(NETWORK, [0, 0x15], STATUS_NEWS), 0x7f);
+        assert_eq!(n.server(CALLS, [0, 0x7d], STATE_GET), 0x7d);
+        assert_eq!(n.restarted().servers, [Some(0x7d), Some(0x7f)]);
+    }
+
+    #[test]
+    fn tells_how_long_a_call_was() {
+        let mut n = Network::default();
+        n.ring("5551234", 0);
+        n.step(CPU_HZ);
+        ask(&mut n, CALLS, ANSWER, &[ID, 0]);
+        let ended = n.hang_up(301 * CPU_HZ + 5);
+        assert!(ended.iter().any(|m| m.ends_with(&[TIMES, 8, 6, 0, 0, 0, 1, 0x2d])));
+        n.ring("5551234", 400 * CPU_HZ);
+        assert!(n.hang_up(500 * CPU_HZ).iter().any(|m| m.ends_with(&[TIMES, 8, 6, 0, 0, 0, 0, 0])));
     }
 }
