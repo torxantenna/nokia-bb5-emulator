@@ -553,6 +553,7 @@ fn run() -> Result<(), String> {
     let seconds = start.elapsed().as_secs_f64();
     let n = m.cpu.instructions;
     println!("stopped: {stop:x?} after {n} instructions ({:.0} MIPS)", (n - already) as f64 / seconds / 1e6);
+    println!("fingerprint {:016x}", m.fingerprint());
     for row in 0..4 {
         println!("{}", (0..4).map(|i| format!("r{:<2} {:08x}  ", row * 4 + i, m.cpu.r[row * 4 + i])).collect::<String>());
     }

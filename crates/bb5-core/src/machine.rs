@@ -89,6 +89,18 @@ impl Machine {
         state::pack(&plain)
     }
 
+    /// Stands for what the phone is and shows, to tell whether two runs went the same way. It leaves out
+    /// how `save` writes things down, which may change between versions.
+    pub fn fingerprint(&self) -> u64 {
+        let mut cpu = Vec::new();
+        self.cpu.save(&mut cpu);
+        cpu.extend(self.soc.cycles.to_le_bytes());
+        let memory = [&cpu, &self.soc.sdram, &self.soc.iram, &self.soc.nor.bytes];
+        let sum = memory.into_iter().fold(state::HASH_START, |h, bytes| state::hash(h, bytes));
+        let pixels = self.soc.lcd.panels.iter().flat_map(|p| &p.pixels);
+        pixels.fold(sum, |h, p| state::hash(h, &p.to_le_bytes()))
+    }
+
     /// Stand for the contents of the memory card and the SIM, zero for none. The phone remembers much
     /// of them, so a saved phone can only go on with the same ones as they were.
     pub fn cards(&self) -> [u64; 2] {

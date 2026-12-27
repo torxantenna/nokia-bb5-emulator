@@ -46,8 +46,17 @@ impl Bus for Ram {
 
 #[test]
 fn matches_reference_model() {
-    let path = std::env::var("BB5_CPU_VECTORS")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cpu_vectors.bin").into());
+    let path = std::env::var("BB5_CPU_VECTORS");
+    check(&path.unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cpu_vectors.bin").into()));
+}
+
+/// Branches, loads of the PC, status registers, swaps.
+#[test]
+fn flow_matches_reference_model() {
+    check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cpu_vectors_flow.bin"));
+}
+
+fn check(path: &str) {
     let file = std::fs::read(path).unwrap();
     let mut failures = Vec::new();
     let (mut run, mut stray) = (0, 0);

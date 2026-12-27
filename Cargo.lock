@@ -132,7 +132,6 @@ name = "bb5-card"
 version = "0.1.0"
 dependencies = [
  "bb5-core",
- "bb5-fw",
  "fatfs",
 ]
 
@@ -150,6 +149,7 @@ dependencies = [
 name = "bb5-core"
 version = "0.1.0"
 dependencies = [
+ "bb5-card",
  "bb5-fw",
  "libc",
  "windows-sys 0.59.0",

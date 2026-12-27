@@ -55,6 +55,7 @@ const pixels = page => page.evaluate(() => {
     ['run', zip, '--quiet', '--clock', '2026-12-25 14:30', '--card', `${card}.native`, '--sim', sim, '--count', String(CYCLES), '--screens', path.join(out, 'native')],
     { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
   const instructions = +native.match(/after (\d+) instructions/)[1];
+  const fingerprint = native.match(/fingerprint (\w+)/)[1];
   const expected = fs.readFileSync(path.join(out, 'native-main.ppm')).subarray(-240 * 320 * 3);
 
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -85,6 +86,7 @@ const pixels = page => page.evaluate(() => {
     const result = await exact(CYCLES);
     console.log(`       ${Math.round(result.instructions / result.ms / 1000)} million instructions a second`);
     check(result.cycles === CYCLES && result.instructions === instructions, `the same instructions as native after ${SECONDS} s (${result.instructions}, ${instructions})`);
+    check(result.fingerprint === fingerprint, `the same memory and registers as native (${result.fingerprint}, ${fingerprint})`);
     check(hash(Buffer.from(await pixels(page))) === hash(expected), 'the same picture as native');
     await page.screenshot({ path: path.join(out, 'boot.png') });
     // A saved phone continues after a reload, from the same picture.

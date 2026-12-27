@@ -1,24 +1,7 @@
-//! Text messages in both directions with the real firmware. Reads the firmware package from
-//! `BB5_FIRMWARE`, as `boot.rs` does.
+//! Text messages in both directions.
 
-use bb5_core::controls::Key;
+use super::*;
 use bb5_core::network::{Fate, Settings};
-use bb5_core::sim::Sim;
-use bb5_core::soc::timer::CPU_HZ;
-use bb5_core::{frontend, Machine, Stop};
-use bb5_fw::Package;
-
-fn wait(m: &mut Machine, tenths: u64) {
-    assert_eq!(m.run(tenths * CPU_HZ / 10), Stop::Budget);
-}
-
-fn tap(m: &mut Machine, key: &str) {
-    let key = Key::parse(key).unwrap();
-    key.set(m, true);
-    wait(m, 1);
-    key.set(m, false);
-    wait(m, 5);
-}
 
 fn text(m: &mut Machine, from: &str, words: &str) {
     m.soc.with_network(|n, _| {
@@ -43,24 +26,17 @@ fn holds(m: &Machine, words: &str) -> bool {
 
 #[test]
 fn texts() {
-    try_firmware("03.43", true);
+    try_firmware(NEWER, true);
 }
 
-/// Whose servers and programs have other object numbers.
 #[test]
 fn texts_with_the_older_firmware() {
-    try_firmware("03.31", false);
+    try_firmware(OLDER, false);
 }
 
 fn try_firmware(version: &str, without_coverage: bool) {
-    let Ok(firmware) = std::env::var("BB5_FIRMWARE") else {
-        eprintln!("SKIPPED: BB5_FIRMWARE is not set");
-        return;
-    };
-    let package = Package::from_zip(&std::fs::read(firmware).unwrap()).unwrap();
-    let mut m = Machine::new(package.select(Some(version)).unwrap().flash(64 << 20).unwrap().bytes);
-    m.soc.simif.sim = Some(Sim::new());
-    assert!(m.set_clock(frontend::parse_time("2026-12-25 14:30").unwrap()));
+    let Some(mut m) = new_phone(version) else { return };
+    let mut story = Story::new("texts", version);
     // Texts wait until the phone is ready for them. This one takes three parts.
     let long: String = (1..=60).map(|n| format!("№{n} ")).collect();
     text(&mut m, "+15550009876", &long);
@@ -69,21 +45,25 @@ fn try_firmware(version: &str, without_coverage: bool) {
         wait(&mut m, 10);
     }
     assert_eq!(fates(&m), [Fate::Delivered]);
+    story.point(&m, "a text has come");
     wait(&mut m, 40);
     // Show it, and reply.
     assert!(!holds(&m, &long));
-    tap(&mut m, "select");
+    tap(&mut m, "select", 5);
     wait(&mut m, 20);
     assert!(holds(&m, &long), "the phone has not joined the parts");
-    tap(&mut m, "select");
+    story.point(&m, "the text is shown");
+    tap(&mut m, "select", 5);
     wait(&mut m, 20);
-    tap(&mut m, "4");
+    tap(&mut m, "4", 5);
     wait(&mut m, 10);
-    tap(&mut m, "2");
-    tap(&mut m, "select");
+    tap(&mut m, "2", 5);
+    tap(&mut m, "select", 5);
     wait(&mut m, 40);
     assert_eq!(sent(&m), [("+15550009876", "Ga")]);
+    story.point(&m, "the answer is sent");
     if !without_coverage {
+        story.end();
         return;
     }
 
@@ -94,15 +74,15 @@ fn try_firmware(version: &str, without_coverage: bool) {
     text(&mut m, "5551234", "Later");
     assert_eq!(fates(&m)[2..], [Fate::Delivered, Fate::Waiting]);
     for key in ["end", "end", "select"] {
-        tap(&mut m, key);
+        tap(&mut m, key, 5);
     }
     wait(&mut m, 5);
     for key in ["up", "select", "select", "select"] {
-        tap(&mut m, key);
+        tap(&mut m, key, 5);
         wait(&mut m, 5);
     }
     for key in ["5", "5", "5", "down", "2", "select"] {
-        tap(&mut m, key);
+        tap(&mut m, key, 5);
     }
     wait(&mut m, 40);
     assert_eq!(sent(&m).len(), 1);
@@ -115,4 +95,6 @@ fn try_firmware(version: &str, without_coverage: bool) {
     }
     assert_eq!(sent(&m)[1..], [("555", "A")]);
     assert_eq!(fates(&m), [Fate::Delivered; 5]);
+    story.point(&m, "the late texts are there");
+    story.end();
 }

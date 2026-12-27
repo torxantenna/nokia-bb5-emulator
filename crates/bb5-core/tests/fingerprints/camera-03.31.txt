@@ -1,0 +1,2 @@
+  59.70 s  2721238532 instructions e607251124b9469b the viewfinder
+  67.00 s  2970340704 instructions 1ad9078e35f0f4a0 the photo

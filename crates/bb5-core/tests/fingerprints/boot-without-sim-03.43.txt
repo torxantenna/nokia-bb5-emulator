@@ -1,0 +1,3 @@
+  24.00 s   609807671 instructions c457f43d7eb845c5 the question
+  60.00 s  2180776012 instructions b76de98d6f5100bc date and time
+  68.00 s  2274829023 instructions 254e8f6f95813335 idle

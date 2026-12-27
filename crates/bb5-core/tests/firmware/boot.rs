@@ -1,25 +1,8 @@
-//! Boots the real firmware to its idle screen. Set BB5_FIRMWARE to the zip to run it, with
-//! `--release`; it takes about a minute.
+//! Switches the phone on, with and without a SIM card.
 
-use bb5_core::controls::Key;
+use super::*;
 use bb5_core::frontend::switch_on;
-use bb5_core::sim::Sim;
-use bb5_core::soc::timer::CPU_HZ;
-use bb5_core::{Machine, Stop};
-use bb5_fw::Package;
 use std::collections::BTreeSet;
-
-fn run_to(m: &mut Machine, seconds: f64) {
-    let end = (seconds * CPU_HZ as f64) as u64;
-    assert_eq!(m.run(end - m.soc.cycles), Stop::Budget);
-}
-
-fn tap(m: &mut Machine, name: &str) {
-    let key = Key::parse(name).unwrap();
-    key.set(m, true);
-    assert_eq!(m.run(CPU_HZ / 10), Stop::Budget);
-    key.set(m, false);
-}
 
 fn colors(m: &Machine) -> usize {
     assert!(m.soc.lcd.panels[0].visible());
@@ -28,21 +11,21 @@ fn colors(m: &Machine) -> usize {
 
 #[test]
 fn starts_with_a_sim_card() {
-    let Ok(path) = std::env::var("BB5_FIRMWARE") else {
-        eprintln!("SKIPPED: BB5_FIRMWARE is not set");
-        return;
-    };
-    let package = Package::from_zip(&std::fs::read(path).unwrap()).unwrap();
-    let mut m = Machine::new(package.select(None).unwrap().flash(64 << 20).unwrap().bytes);
-    let mut sim = Sim::new();
-    sim.add_contact("Zoë", "5550100").unwrap();
-    m.soc.simif.sim = Some(sim);
-    // 25 December 2026, 14:30, as a front end would give it.
-    let time = bb5_core::frontend::parse_time("2026-12-25 14:30").unwrap();
-    assert!(m.set_clock(time));
+    with_a_sim_card(NEWER);
+}
+
+#[test]
+fn starts_with_the_older_firmware() {
+    with_a_sim_card(OLDER);
+}
+
+fn with_a_sim_card(version: &str) {
+    let Some(mut m) = new_phone(version) else { return };
+    let mut story = Story::new("boot", version);
+    m.soc.simif.sim.as_mut().unwrap().add_contact("Zoë", "5550100").unwrap();
     switch_on(&mut m);
     // Neither a question nor the date and time: the idle screen, with its picture, comes by 45 s.
-    run_to(&mut m, 45.0);
+    run_to(&mut m, 45);
     assert!(colors(&m) > 1000, "{} colors", colors(&m));
     // The phone kept the time: it has not written the default one in its place.
     let flash = &m.soc.nor.bytes[0x01be_0000..0x01fc_0000];
@@ -51,15 +34,17 @@ fn starts_with_a_sim_card() {
     assert!(m.soc.simif.commands > 300, "{} commands to the card", m.soc.simif.commands);
     // It keeps what the phone knows of the network on the card, and the contacts are untouched.
     assert_eq!(m.soc.simif.sim.as_ref().unwrap().contacts().len(), 1);
+    story.point(&m, "idle");
     battery_and_charger(&mut m);
+    story.point(&m, "off");
+    story.end();
 }
 
 fn battery_and_charger(m: &mut Machine) {
-    let now = m.soc.cycles as f64 / CPU_HZ as f64;
     m.soc.cbus.battery.set_percent(30);
     m.soc.set_charger(true);
     // It measures the charger, finds it good and switches the current on.
-    run_to(m, now + 5.0);
+    wait(m, 50);
     assert!(m.soc.cbus.current() < -200, "{} mA", m.soc.cbus.current());
     m.soc.set_charger(false);
     m.soc.cbus.battery.set_percent(0);
@@ -73,15 +58,12 @@ fn battery_and_charger(m: &mut Machine) {
 
 #[test]
 fn boots_to_the_idle_screen_without_a_sim_card() {
-    let Ok(path) = std::env::var("BB5_FIRMWARE") else {
-        eprintln!("SKIPPED: BB5_FIRMWARE is not set");
-        return;
-    };
-    let package = Package::from_zip(&std::fs::read(path).unwrap()).unwrap();
-    let flash = package.select(None).unwrap().flash(64 << 20).unwrap().bytes;
+    let Some(flash) = flash(NEWER) else { return };
+    let mut story = Story::new("boot-without-sim", NEWER);
     let mut m = Machine::new(flash.clone());
     assert_eq!(switch_on(&mut m), Stop::Budget);
-    run_to(&mut m, 24.0);
+    run_to(&mut m, 24);
+    story.point(&m, "the question");
 
     let trace: Vec<_> = m.soc.trace.messages.iter().map(|(_, text)| text.as_str()).collect();
     for wanted in ["CBUS initialised", "DDR 32 MB configured", "NOR Flash 0 detected (Mfr: 00EC, Dev: 220C", "Sub-TOC 1 OK", "HW configuration in SDRAM"] {
@@ -95,18 +77,21 @@ fn boots_to_the_idle_screen_without_a_sim_card() {
     let mut restored = Machine::new(flash);
     restored.load(&m.save()).unwrap();
     for m in [&mut m, &mut restored] {
-        tap(m, "select");
-        run_to(m, 26.0);
+        tap(m, "select", 1);
+        run_to(m, 26);
     }
     assert!(m.save() == restored.save(), "the restored phone went another way");
     drop(restored);
 
     // Leave the date and time as they are; the idle screen has a photo-like wallpaper.
-    run_to(&mut m, 60.0);
+    run_to(&mut m, 60);
+    story.point(&m, "date and time");
     let wizard = m.soc.lcd.panels[0].pixels.clone();
     assert_ne!(question, wizard);
-    tap(&mut m, "right-soft");
-    run_to(&mut m, 68.0);
+    tap(&mut m, "right-soft", 1);
+    run_to(&mut m, 68);
     assert_ne!(wizard, m.soc.lcd.panels[0].pixels);
     assert!(colors(&m) > 1000, "{} colors", colors(&m));
+    story.point(&m, "idle");
+    story.end();
 }

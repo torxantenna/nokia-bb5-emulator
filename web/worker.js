@@ -420,7 +420,8 @@ const actions = {
     }
     seen.fill(-1);
     pictures();
-    postMessage({ type: 'exact', cycles: wasm.cycles(), instructions: wasm.instructions(), ms: performance.now() - began });
+    postMessage({ type: 'exact', cycles: wasm.cycles(), instructions: wasm.instructions(), ms: performance.now() - began,
+      fingerprint: [1, 0].map(half => (wasm.fingerprint(half) >>> 0).toString(16).padStart(8, '0')).join('') });
   },
   resume() {
     stop();

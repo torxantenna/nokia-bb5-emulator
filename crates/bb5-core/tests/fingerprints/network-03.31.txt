@@ -1,0 +1,6 @@
+  47.00 s  2178665535 instructions b578079c15548967 idle
+  68.50 s  2240414857 instructions 66abdb20907bb8d6 the network is back
+  76.40 s  2459369237 instructions cc79f40b30b98085 calling
+  87.70 s  2729653744 instructions 483f3f82802d11a8 in a call
+  91.70 s  2763589622 instructions 2da3c38965645997 the call is over
+ 121.90 s  3227627976 instructions 4b73894f7ed5a0f1 no network

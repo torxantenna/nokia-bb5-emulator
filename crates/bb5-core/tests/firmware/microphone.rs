@@ -1,12 +1,7 @@
-//! Records two tones with the voice recorder of the real firmware and plays the file on the phone.
-//! Set BB5_FIRMWARE to the zip and use `--release`; it takes about a minute.
+//! Records two tones with the voice recorder and plays the file on the phone.
 
-use bb5_core::controls::Key;
+use super::*;
 use bb5_core::microphone::Clip;
-use bb5_core::sim::Sim;
-use bb5_core::soc::timer::CPU_HZ;
-use bb5_core::{Machine, Stop, frontend};
-use bb5_fw::Package;
 use std::f64::consts::TAU;
 
 const TONES: [f64; 2] = [700.0, 1300.0];
@@ -21,7 +16,7 @@ fn run(m: &mut Machine, clip: &mut Clip, seconds: f64) {
     }
 }
 
-fn tap(m: &mut Machine, clip: &mut Clip, name: &str) {
+fn tap_and_hear(m: &mut Machine, clip: &mut Clip, name: &str) {
     let key = Key::parse(name).unwrap();
     key.set(m, true);
     run(m, clip, 0.1);
@@ -40,14 +35,17 @@ fn strength(sound: &[f64], tone: f64) -> f64 {
 
 #[test]
 fn records_and_plays_what_the_microphone_hears() {
-    let Ok(firmware) = std::env::var("BB5_FIRMWARE") else {
-        eprintln!("SKIPPED: BB5_FIRMWARE is not set");
-        return;
-    };
-    let package = Package::from_zip(&std::fs::read(firmware).unwrap()).unwrap();
-    let mut m = Machine::new(package.select(None).unwrap().flash(64 << 20).unwrap().bytes);
-    m.soc.simif.sim = Some(Sim::new());
-    assert!(m.set_clock(frontend::parse_time("2026-12-25 14:30").unwrap()));
+    try_firmware(NEWER);
+}
+
+#[test]
+fn records_and_plays_with_the_older_firmware() {
+    try_firmware(OLDER);
+}
+
+fn try_firmware(version: &str) {
+    let Some(mut m) = new_phone(version) else { return };
+    let mut story = Story::new("microphone", version);
     frontend::switch_on(&mut m);
     let tones = (0..TURN * 40).map(|i| (12_000.0 * (TAU * TONES[i / TURN % 2] * i as f64 / 48_000.0).sin()) as i16);
     let clip = &mut Clip::new(tones.collect());
@@ -56,22 +54,23 @@ fn records_and_plays_what_the_microphone_hears() {
 
     // The first key only hides the name of the network. Menu, My Stuff, Multimedia, Voice recorder.
     for key in ["end", "select", "down", "left", "select", "down", "down", "select", "down", "down", "down", "select"] {
-        tap(&mut m, clip, key);
+        tap_and_hear(&mut m, clip, key);
     }
     run(&mut m, clip, 2.0);
-    tap(&mut m, clip, "select");
+    tap_and_hear(&mut m, clip, "select");
     assert!(m.soc.recording(), "the voice recorder does not record");
     run(&mut m, clip, 4.0);
-    tap(&mut m, clip, "select");
+    tap_and_hear(&mut m, clip, "select");
     run(&mut m, clip, 1.0);
     assert!(!m.soc.recording(), "it does not stop");
+    story.point(&m, "recorded");
 
     // Options, Play last recorded.
-    tap(&mut m, clip, "left-soft");
-    m.soc.take_sound();
-    tap(&mut m, clip, "select");
+    tap_and_hear(&mut m, clip, "left-soft");
+    story.sound(&mut m);
+    tap_and_hear(&mut m, clip, "select");
     run(&mut m, clip, 6.0);
-    let sound: Vec<f64> = m.soc.take_sound().iter().map(|s| (s[0] as f64 + s[1] as f64) / 2.0).collect();
+    let sound: Vec<f64> = story.sound(&mut m).iter().map(|s| (s[0] as f64 + s[1] as f64) / 2.0).collect();
 
     // Which tone each twentieth of a second has, where it has one alone.
     let heard: Vec<Option<usize>> = sound
@@ -100,4 +99,6 @@ fn records_and_plays_what_the_microphone_hears() {
     for (tone, count) in &turns[1..turns.len() - 1] {
         assert!((8..=10).contains(count), "tone {tone} lasted {count} pieces: {turns:?}");
     }
+    story.point(&m, "played");
+    story.end();
 }
