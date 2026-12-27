@@ -1,6 +1,6 @@
 #!/bin/bash
 # Osmocom's GSM network on this computer, for phones started with --osmocom. Nothing is transmitted.
-# On Debian and Ubuntu: apt install osmo-stp osmo-hlr osmo-mgw osmo-msc osmo-bsc osmo-bts-virtual
+# On Debian and Ubuntu: sudo apt install osmo-stp osmo-hlr osmo-mgw osmo-msc osmo-bsc osmo-bts
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # What the network remembers, and its logs.
@@ -25,10 +25,10 @@ start() {
     process "$name" > /dev/null && fail "The network runs already, at least in part. To begin again: $0 stop"
     PATH=$PATH:/usr/sbin command -v "$(program "$name")" > /dev/null || missing+=("$(program "$name")")
   done
-  [ ${#missing[@]} = 0 ] || fail "Not installed: ${missing[*]}"
+  [ ${#missing[@]} = 0 ] || fail "Not installed: ${missing[*]}. On Debian and Ubuntu: sudo apt install osmo-stp osmo-hlr osmo-mgw osmo-msc osmo-bsc osmo-bts"
   for part in "${parts[@]}"; do
     name=${part%:*} port=${part#*:}
-    listening "$port" && fail "Port $port is taken, probably by an $(program "$name") that this script did not start, such as a service of the system. Nothing was started."
+    listening "$port" && fail "Port $port is taken, probably by an $(program "$name") that this script did not start, such as a service of the system, which 'sudo systemctl disable --now osmo-$name' stops. Nothing was started."
   done
   mkdir -p "$state"
   # Another area at each start, from 2 on. The emulator's own network has 1.

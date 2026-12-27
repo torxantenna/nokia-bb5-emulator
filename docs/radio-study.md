@@ -102,6 +102,15 @@ The open points work: the name, calls and texts in both directions with their co
   which is 0x86 in 03.43 and 0x87 in 03.31.
 - **Osmocom's missing confirmation** did not come back on the phone's own clock.
 
+**The bridge to Osmocom** is built too (`gsm/outside.rs`, `osmocom.rs` and `osmocom/network`):
+
+- **Time.** The phone follows the network's frame numbers. The base station sends a block at most about a millisecond late, but only when it has something
+  to say: a quiet cell is silent for 37 frames (171 ms) in each round of 51. The phone's clock has to go on by itself in between.
+- **Falling behind.** Up to four seconds do no harm to a phone that only listens. A request for a channel or an answer must not be later than about a second.
+- **Vanished phones.** The virtual base station does not count missing blocks as one with a radio does, so a phone's channel stays until the
+  network or the other phone ends the call, or until the phone registers again.
+- **The name** is sent only to a phone that says it was switched on in the same area as before. The script takes a new area at each start, so phones show the network's number, 01.
+
 More messages, resource 0xf0 unless noted:
 
 | Message | Direction | Contents |

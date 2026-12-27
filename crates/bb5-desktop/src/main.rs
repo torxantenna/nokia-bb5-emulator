@@ -255,6 +255,25 @@ impl Phone {
         self.crashed = false;
     }
 
+    /// End a call through Osmocom's network before the phone goes. That network does not notice when a
+    /// phone is gone, and would leave the other one in the call.
+    fn hang_up(&mut self) {
+        let Some(osmocom) = self.osmocom.as_mut().filter(|_| !self.crashed && self.machine.soc.dsp.speaking()) else { return };
+        let (began, end) = (Instant::now(), Key::parse("end").expect("a key"));
+        let now = || began.elapsed().as_secs_f64() * 1000.0;
+        end.set(&mut self.machine, true);
+        while self.machine.soc.dsp.speaking() && now() < 3000.0 {
+            if now() > 150.0 {
+                end.set(&mut self.machine, false);
+            }
+            if self.pace.run_with(&mut self.machine, 5.0, now, |m| osmocom.exchange(m)) != Stop::Budget {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        end.set(&mut self.machine, false);
+    }
+
     /// Take the SIM card out, or put it in. Returns what to tell the user.
     fn move_sim(&mut self) -> String {
         let mut slots = Slots::take(&mut self.machine);
@@ -431,6 +450,9 @@ impl App {
     }
 
     fn close(&mut self) {
+        if let Some(phone) = &mut self.phone {
+            phone.hang_up();
+        }
         if let Some(Err(e)) = self.phone.take().map(|mut p| p.save()) {
             eprintln!("bb5-desktop: the phone was not saved: {e}");
         }
