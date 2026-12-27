@@ -1,7 +1,7 @@
 use super::*;
 
 impl Cpu {
-    #[inline]
+    #[inline(always)]
     pub(super) fn thumb_op<B: Bus>(&mut self, bus: &mut B, op: u32) -> Exec {
         let lo = |at: u32| (op >> at & 7) as usize;
         let (rd, rs) = (lo(0), lo(3));
@@ -104,8 +104,8 @@ impl Cpu {
                 }
             }
             26 | 27 => match op >> 8 & 15 {
-                14 => return Err(Exception::Undefined),
-                15 => return Err(Exception::Swi),
+                14 => return self.fault(Exception::Undefined),
+                15 => return self.fault(Exception::Swi),
                 cond => {
                     if self.condition(cond) {
                         self.pc = self.r[15].wrapping_add((imm8 as i8 as i32 * 2) as u32);
@@ -117,7 +117,7 @@ impl Cpu {
             // BL and BLX suffixes.
             k => {
                 if k == 29 && op & 1 != 0 {
-                    return Err(Exception::Undefined);
+                    return self.fault(Exception::Undefined);
                 }
                 let target = self.r[14].wrapping_add((op & 0x7ff) * 2);
                 self.r[14] = self.pc | 1;
@@ -127,6 +127,7 @@ impl Cpu {
         Ok(())
     }
 
+    #[inline(always)]
     fn thumb_alu(&mut self, code: u32, rd: usize, rs: usize) {
         let (a, b) = (self.r[rd], self.r[rs]);
         let v = match code {
@@ -187,6 +188,7 @@ impl Cpu {
         Ok(())
     }
 
+    #[inline(always)]
     fn thumb_misc<B: Bus>(&mut self, bus: &mut B, op: u32) -> Exec {
         let list = op & 0xff;
         let count = list.count_ones() * 4;
@@ -221,8 +223,8 @@ impl Cpu {
                     self.r[13] = top;
                 }
             }
-            14 => return Err(Exception::Bkpt),
-            _ => return Err(Exception::Undefined),
+            14 => return self.fault(Exception::Bkpt),
+            _ => return self.fault(Exception::Undefined),
         }
         Ok(())
     }

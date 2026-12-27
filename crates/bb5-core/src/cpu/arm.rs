@@ -18,17 +18,9 @@ impl Cpu {
         }
     }
 
-    #[inline]
+    /// Any instruction whose condition holds.
+    #[inline(always)]
     pub(super) fn arm_op<B: Bus>(&mut self, bus: &mut B, op: u32) -> Exec {
-        let cond = op >> 28;
-        if cond != 14 {
-            if cond == 15 {
-                return self.unconditional(op);
-            }
-            if !self.condition(cond) {
-                return Ok(());
-            }
-        }
         match op >> 25 & 7 {
             0 if op & 0x90 == 0x90 => self.multiply_or_extra(bus, op),
             0 if op & 0x0190_0000 == 0x0100_0000 => self.misc(op),
@@ -50,12 +42,12 @@ impl Cpu {
                 let rot = op >> 7 & 30;
                 let b = (op & 0xff).rotate_right(rot);
                 if op & 0x0190_0000 == 0x0100_0000 {
-                    return if op & 1 << 21 != 0 { self.write_psr(op, b) } else { Err(Exception::Undefined) };
+                    return if op & 1 << 21 != 0 { self.write_psr(op, b) } else { self.fault(Exception::Undefined) };
                 }
                 self.alu(op, self.reg(op, 16), b, if rot == 0 { self.c } else { b >> 31 != 0 })
             }
             2 => self.single(bus, op, op & 0xfff),
-            3 if op & 0x10 != 0 => Err(Exception::Undefined),
+            3 if op & 0x10 != 0 => self.fault(Exception::Undefined),
             3 => {
                 let offset = self.shift_imm(op >> 5 & 3, self.reg(op, 0), op >> 7 & 31).0;
                 self.single(bus, op, offset)
@@ -68,13 +60,14 @@ impl Cpu {
                 self.pc = self.r[15].wrapping_add(((op << 8) as i32 >> 6) as u32);
                 Ok(())
             }
-            6 => Err(Exception::Undefined),
-            _ if op & 1 << 24 != 0 => Err(Exception::Swi),
+            6 => self.fault(Exception::Undefined),
+            _ if op & 1 << 24 != 0 => self.fault(Exception::Swi),
             _ => self.coprocessor(op),
         }
     }
 
-    fn unconditional(&mut self, op: u32) -> Exec {
+    #[cold]
+    pub(super) fn unconditional(&mut self, op: u32) -> Exec {
         match op >> 25 & 7 {
             // PLD
             2 | 3 if op & 0x0d70_f000 == 0x0550_f000 => Ok(()),
@@ -85,11 +78,11 @@ impl Cpu {
                 self.jump(target | (op >> 23 & 2) | 1);
                 Ok(())
             }
-            _ => Err(Exception::Undefined),
+            _ => self.fault(Exception::Undefined),
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn alu(&mut self, op: u32, a: u32, b: u32, shift_carry: bool) -> Exec {
         let code = op >> 21 & 15;
         let rd = (op >> 12 & 15) as usize;
@@ -180,6 +173,7 @@ impl Cpu {
         Ok(())
     }
 
+    #[inline(always)]
     fn misc(&mut self, op: u32) -> Exec {
         let rd = (op >> 12 & 15) as usize;
         let rm = self.reg(op, 0);
@@ -208,14 +202,15 @@ impl Cpu {
                 }
                 self.r[rd] = sat(self, if kind & 1 == 0 { m + n } else { m - n }) as u32;
             }
-            (7, 1) => return Err(Exception::Bkpt),
+            (7, 1) => return self.fault(Exception::Bkpt),
             (y, kind) if y & 9 == 8 => self.multiply_half(op, kind),
-            _ => return Err(Exception::Undefined),
+            _ => return self.fault(Exception::Undefined),
         }
         Ok(())
     }
 
     /// SMLAxy, SMLAWy, SMULWy, SMLALxy, SMULxy.
+    #[inline(always)]
     fn multiply_half(&mut self, op: u32, kind: u32) {
         let rd = (op >> 16 & 15) as usize;
         let (rm, rs, rn) = (self.reg(op, 0), self.reg(op, 8), self.reg(op, 12));
@@ -247,6 +242,7 @@ impl Cpu {
         }
     }
 
+    #[inline(always)]
     fn multiply_or_extra<B: Bus>(&mut self, bus: &mut B, op: u32) -> Exec {
         if op & 0x60 != 0 {
             return self.extra(bus, op);
@@ -291,12 +287,13 @@ impl Cpu {
                 };
                 self.r[lo] = old;
             }
-            _ => return Err(Exception::Undefined),
+            _ => return self.fault(Exception::Undefined),
         }
         Ok(())
     }
 
     /// Halfword, signed and doubleword transfers.
+    #[inline(always)]
     fn extra<B: Bus>(&mut self, bus: &mut B, op: u32) -> Exec {
         let rn = (op >> 16 & 15) as usize;
         let rd = (op >> 12 & 15) as usize;
@@ -308,7 +305,7 @@ impl Cpu {
         let mut loaded = None;
         match (op >> 20 & 1, op >> 5 & 3) {
             (0, 1) => self.store16(bus, at, self.r[rd])?,
-            (0, _) if rd & 1 != 0 => return Err(Exception::Undefined),
+            (0, _) if rd & 1 != 0 => return self.fault(Exception::Undefined),
             (0, 2) => {
                 let lo = self.load32(bus, at)?;
                 loaded = Some((lo, Some(self.load32(bus, at.wrapping_add(4))?)));
@@ -334,7 +331,7 @@ impl Cpu {
     }
 
     /// LDR, STR, LDRB, STRB and their user-mode (T) forms.
-    #[inline]
+    #[inline(always)]
     fn single<B: Bus>(&mut self, bus: &mut B, op: u32, offset: u32) -> Exec {
         let rn = (op >> 16 & 15) as usize;
         let rd = (op >> 12 & 15) as usize;
@@ -366,6 +363,7 @@ impl Cpu {
         Ok(())
     }
 
+    #[inline(always)]
     fn block<B: Bus>(&mut self, bus: &mut B, op: u32) -> Exec {
         let rn = (op >> 16 & 15) as usize;
         let list = op & 0xffff;
@@ -452,12 +450,12 @@ impl Cpu {
         }
         // Otherwise only CP15 register transfers exist on this core.
         if op >> 8 & 15 != 15 || op & 0x10 == 0 || !self.privileged() {
-            return Err(Exception::Undefined);
+            return self.fault(Exception::Undefined);
         }
         let (op1, crn, crm, op2) = (op >> 21 & 7, op >> 16 & 15, op & 15, op >> 5 & 7);
         let rd = (op >> 12 & 15) as usize;
         if op & 1 << 20 != 0 {
-            let v = self.mmu.read(crn, op1, crm, op2).ok_or(Exception::Undefined)?;
+            let Some(v) = self.mmu.read(crn, op1, crm, op2) else { return self.fault(Exception::Undefined) };
             if rd == 15 {
                 self.n = v >> 31 != 0;
                 self.z = v & 1 << 30 != 0;
@@ -467,7 +465,10 @@ impl Cpu {
                 self.r[rd] = v;
             }
         } else {
-            self.halted = self.mmu.write(crn, op1, crm, op2, self.r[rd]).ok_or(Exception::Undefined)?;
+            let Some(halted) = self.mmu.write(crn, op1, crm, op2, self.r[rd]) else { return self.fault(Exception::Undefined) };
+            // Not for the caches: the firmware cleans a line every few instructions.
+            self.changed |= halted || matches!(crn, 1..=3 | 8 | 13);
+            self.halted = halted;
         }
         Ok(())
     }

@@ -29,8 +29,11 @@ pub enum Exception {
     DataAbort { status: u32, address: u32 },
     PrefetchAbort { status: u32, address: u32 },
 }
-type Exec = Result<(), Exception>;
-type Mem<T> = Result<T, Exception>;
+/// An exception was raised; it is in `Cpu::raised`.
+#[derive(Clone, Copy)]
+struct Raised;
+type Exec = Result<(), Raised>;
+type Mem<T> = Result<T, Raised>;
 
 pub const USR: u32 = 0x10;
 pub const FIQ: u32 = 0x11;
@@ -78,6 +81,9 @@ pub struct Cpu {
     /// Set by wait-for-interrupt.
     pub halted: bool,
     pub instructions: u64,
+    /// The mode, the interrupt masks or the system registers may have changed: look for interrupts.
+    pub changed: bool,
+    raised: Exception,
     pub last_exception: Option<(Exception, u32)>,
 }
 
@@ -100,6 +106,8 @@ impl Default for Cpu {
             mmu: Mmu::default(),
             halted: false,
             instructions: 0,
+            changed: false,
+            raised: Exception::Undefined,
             last_exception: None,
         }
     }
@@ -131,6 +139,7 @@ impl Cpu {
             }
         }
         self.control = v & (I | F | 0x1f);
+        self.changed = true;
     }
 
     fn set_flags(&mut self, v: u32) {
@@ -183,6 +192,8 @@ impl Cpu {
     }
 
     /// Take the exception raised by the instruction at `self.at`.
+    #[cold]
+    #[inline(never)]
     fn raise(&mut self, e: Exception) {
         self.last_exception = Some((e, self.at));
         let next = self.at.wrapping_add(if self.thumb { 2 } else { 4 });
@@ -204,71 +215,108 @@ impl Cpu {
         }
     }
 
+    #[cold]
+    fn fault<T>(&mut self, e: Exception) -> Mem<T> {
+        self.raised = e;
+        Err(Raised)
+    }
+
     /// Execute one instruction. Returns the exception it raised, if any (already taken).
-    #[inline]
     pub fn step<B: Bus>(&mut self, bus: &mut B) -> Option<Exception> {
-        self.at = self.pc;
         self.instructions += 1;
-        let result = if self.thumb {
-            self.pc = self.at.wrapping_add(2);
-            self.r[15] = self.at.wrapping_add(4);
-            match self.fetch(bus, self.at & !3) {
-                Ok(w) => self.thumb_op(bus, (w >> ((self.at & 2) * 8)) & 0xffff),
-                Err(e) => Err(e),
+        let at = self.pc;
+        match self.code(bus, at) {
+            Ok(pa) => {
+                let word = bus.fetch32(pa & !3);
+                self.at = at;
+                let raised = self.execute(bus, if self.thumb { word >> ((at & 2) * 8) & 0xffff } else { word });
+                raised.then_some(self.raised)
             }
-        } else {
-            self.pc = self.at.wrapping_add(4);
-            self.r[15] = self.at.wrapping_add(8);
-            match self.fetch(bus, self.at) {
-                Ok(w) => self.arm_op(bus, w),
-                Err(e) => Err(e),
-            }
-        };
-        match result {
-            Ok(()) => None,
-            Err(e) => {
+            Err(status) => {
+                self.at = at;
+                self.r[15] = at.wrapping_add(if self.thumb { 4 } else { 8 });
+                let e = Exception::PrefetchAbort { status, address: at & !3 };
                 self.raise(e);
                 Some(e)
             }
         }
     }
 
-    #[inline]
-    fn fetch<B: Bus>(&mut self, bus: &mut B, va: u32) -> Mem<u32> {
-        let pa = self.mmu.fetch(bus, va, self.privileged())?;
-        Ok(bus.fetch32(pa))
+    /// Where the instruction at an address is, or the fault status.
+    #[inline(always)]
+    pub(crate) fn code<B: Bus>(&mut self, bus: &mut B, at: u32) -> Result<u32, u32> {
+        self.mmu.fetch(bus, at, self.privileged())
     }
 
+    /// Execute the instruction at `pc`, which has been fetched. The caller sets `at` when it is done.
+    /// Returns whether it raised an exception.
+    #[inline(always)]
+    pub(crate) fn execute<B: Bus>(&mut self, bus: &mut B, op: u32) -> bool {
+        let at = self.pc;
+        let result = if self.thumb {
+            self.pc = at.wrapping_add(2);
+            self.r[15] = at.wrapping_add(4);
+            self.thumb_op(bus, op)
+        } else {
+            self.pc = at.wrapping_add(4);
+            self.r[15] = at.wrapping_add(8);
+            let cond = op >> 28;
+            if cond == 14 || cond != 15 && self.condition(cond) {
+                self.arm_op(bus, op)
+            } else if cond == 15 {
+                self.unconditional(op)
+            } else {
+                Ok(())
+            }
+        };
+        if result.is_err() {
+            self.at = at;
+            self.raise(self.raised);
+        }
+        result.is_err()
+    }
+
+    #[inline(always)]
     fn data<B: Bus>(&mut self, bus: &mut B, va: u32, write: bool, privileged: bool, size: u32) -> Mem<u32> {
         if va & (size - 1) != 0 && self.mmu.alignment_checked() {
-            return Err(Exception::DataAbort { status: 1, address: va });
+            return self.fault(Exception::DataAbort { status: 1, address: va });
         }
-        self.mmu.data(bus, va & !(size - 1), write, privileged)
+        let va = va & !(size - 1);
+        match self.mmu.translate(bus, va, write, privileged) {
+            Ok(pa) => Ok(pa),
+            Err(status) => self.fault(Exception::DataAbort { status, address: va }),
+        }
     }
 
+    #[inline(always)]
     fn load8<B: Bus>(&mut self, bus: &mut B, va: u32) -> Mem<u32> {
         let pa = self.data(bus, va, false, self.privileged(), 1)?;
         Ok(bus.read8(pa) as u32)
     }
+    #[inline(always)]
     fn load16<B: Bus>(&mut self, bus: &mut B, va: u32) -> Mem<u32> {
         let pa = self.data(bus, va, false, self.privileged(), 2)?;
         Ok(bus.read16(pa) as u32)
     }
     /// Unaligned word loads rotate, as on every core before ARMv6.
+    #[inline(always)]
     fn load32<B: Bus>(&mut self, bus: &mut B, va: u32) -> Mem<u32> {
         let pa = self.data(bus, va, false, self.privileged(), 4)?;
         Ok(bus.read32(pa).rotate_right((va & 3) * 8))
     }
+    #[inline(always)]
     fn store8<B: Bus>(&mut self, bus: &mut B, va: u32, v: u32) -> Exec {
         let pa = self.data(bus, va, true, self.privileged(), 1)?;
         bus.write8(pa, v as u8);
         Ok(())
     }
+    #[inline(always)]
     fn store16<B: Bus>(&mut self, bus: &mut B, va: u32, v: u32) -> Exec {
         let pa = self.data(bus, va, true, self.privileged(), 2)?;
         bus.write16(pa, v as u16);
         Ok(())
     }
+    #[inline(always)]
     fn store32<B: Bus>(&mut self, bus: &mut B, va: u32, v: u32) -> Exec {
         let pa = self.data(bus, va, true, self.privileged(), 4)?;
         bus.write32(pa, v);
@@ -277,12 +325,12 @@ impl Cpu {
 
     /// Physical address a privileged read of `va` would use.
     pub fn physical<B: Bus>(&mut self, bus: &mut B, va: u32) -> Option<u32> {
-        self.mmu.data(bus, va, false, true).ok()
+        self.mmu.translate(bus, va, false, true).ok()
     }
 
     /// Side-effect-free virtual read for debuggers; only for RAM and flash addresses.
     pub fn peek32<B: Bus>(&mut self, bus: &mut B, va: u32) -> Option<u32> {
-        let pa = self.mmu.data(bus, va & !3, false, true).ok()?;
+        let pa = self.mmu.translate(bus, va & !3, false, true).ok()?;
         Some(bus.fetch32(pa))
     }
 
@@ -366,4 +414,4 @@ impl Cpu {
     }
 }
 
-crate::state::state!(Cpu { r, pc, at, n, z, c, v, q, thumb, control, banked, low_banked, spsr, mmu, halted, instructions } skip { last_exception });
+crate::state::state!(Cpu { r, pc, at, n, z, c, v, q, thumb, control, banked, low_banked, spsr, mmu, halted, instructions } skip { last_exception, changed, raised });

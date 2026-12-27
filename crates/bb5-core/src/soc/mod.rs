@@ -83,6 +83,8 @@ pub struct Soc {
     pub timers: [timer::Timer; 2],
     /// Cycle at which `tick` must run next.
     pub next_event: u64,
+    /// Cycle up to which the processor may run on without a look at the devices; any access ends this.
+    pub limit: u64,
     /// RAM contents while the controller is in the wrong mode for the fitted chip.
     parked_sdram: Vec<u8>,
     /// Last value written to registers without specific behaviour.
@@ -150,6 +152,7 @@ impl Soc {
             semaphores: [false; 31],
             timers: [timer::Timer::new(timer::OS_TIMER_HZ), timer::Timer::new(timer::TIMER_HZ)],
             next_event: u64::MAX,
+            limit: 0,
             parked_sdram: Vec::new(),
             registers: BTreeMap::new(),
             unmodelled: BTreeMap::new(),
@@ -578,6 +581,7 @@ impl Soc {
 
     #[cold]
     fn device_read(&mut self, pa: u32, size: u32) -> u32 {
+        self.limit = 0;
         let v = match pa {
             0x2003_0700..=0x2003_07ff => self.cbus.read(pa & 0xff),
             // Chip identity. The 3G variant has type 0; the version is a guess (docs/MISSING.md).
@@ -601,6 +605,7 @@ impl Soc {
 
     #[cold]
     fn device_write(&mut self, pa: u32, v: u32, size: u32) {
+        self.limit = 0;
         if self.verbose && !(0x2010_0000..0x2020_0000).contains(&pa) {
             eprintln!("  {:08x}: write{} {pa:08x} <- {v:x}", self.pc, size * 8);
         }
@@ -679,6 +684,37 @@ macro_rules! access {
     };
 }
 
+/// A kilobyte of memory that holds code.
+#[repr(transparent)]
+pub(crate) struct Code([u8; 1024]);
+
+impl Code {
+    #[inline(always)]
+    pub fn word(&self, at: u32) -> u32 {
+        let at = at as usize & 0x3fc;
+        u32::from_le_bytes([self.0[at], self.0[at + 1], self.0[at + 2], self.0[at + 3]])
+    }
+    #[inline(always)]
+    pub fn half(&self, at: u32) -> u32 {
+        let at = at as usize & 0x3fe;
+        u16::from_le_bytes([self.0[at], self.0[at + 1]]) as u32
+    }
+}
+
+impl Soc {
+    /// The memory at the beginning of a physical page, if it is any.
+    pub(crate) fn code(&self, pa: u32) -> Option<*const Code> {
+        let (memory, at) = match region(pa) {
+            Region::Nor(at) => (&self.nor.bytes, at as usize),
+            Region::Sdram(at) => (&self.sdram, at),
+            Region::Iram(at) => (&self.iram, at),
+            Region::Device => return None,
+        };
+        // `Code` is bytes only, so any address will do.
+        memory.get(at..at + 1024).map(|page| page.as_ptr().cast())
+    }
+}
+
 impl Bus for Soc {
     access!(read8, write8, u8, 1);
     access!(read16, write16, u16, 2);
@@ -698,4 +734,4 @@ impl Bus for Soc {
 crate::state::state!(Soc {
     nor, sdram, iram, trace, cbus, intc, gpio, lcd, dma, dsp, i2c, ccp, ring, otg, mmc, simif, semaphores, timers, next_event,
     parked_sdram, registers, pc, cycles, resetting
-} skip { unmodelled, verbose });
+} skip { unmodelled, verbose, limit });

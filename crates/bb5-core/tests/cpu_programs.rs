@@ -142,6 +142,8 @@ fn prepare(m: &mut Machine, r: &mut Random, known: &[Vec<u32>; 2]) {
     let at = RAM + 0x8000 + r.below(SIZE >> 12) * 4;
     let entry = if r.below(4) == 0 { 0 } else { page(r) };
     m.soc.write32(at, entry);
+    // Which old translations would survive is not for a program to rely on.
+    m.cpu.mmu_setup(TABLE, 1);
     if m.cpu.pc == bb5_core::machine::NOLO_ENTRY || r.below(8) == 0 {
         // From the beginning, by switching the MMU on; its own instruction is already translated.
         m.cpu = Cpu::default();

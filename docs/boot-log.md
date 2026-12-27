@@ -12,4 +12,4 @@
 
 A later start of the same phone asks only about the Smart Chip and goes straight to the idle screen.
 
-`crates/bb5-core/tests/boot.rs` repeats this.
+`crates/bb5-core/tests/firmware/boot.rs` repeats this.

@@ -168,9 +168,10 @@ speech, so it records only you.
 ## Speed
 
 The emulator counts 96 million instructions as one second of the phone's time. On the 4-core cloud machine it was
-developed on, both versions reach 70 to 100 million a second, so start-up runs a little slow at times and most
-things after it at full speed. A Java program that never rests keeps the phone's processor busy all the time: our test
-program, which redraws without a pause, ran at 57 million a second there, or 60% of full speed.
+developed on, a busy phone runs at 103 million a second on the desktop (107% of full speed) and starts at 82 million
+in the browser (85%). A phone at rest needs far less. A Java program that never rests keeps the phone's processor busy
+all the time: our test program, which redraws without a pause, ran at 85 million a second on the desktop, or 89% of
+full speed.
 
 ## Command line
 
