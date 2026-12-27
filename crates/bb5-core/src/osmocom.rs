@@ -54,9 +54,12 @@ impl Osmocom {
         if !packets.is_empty() {
             self.heard = Some(Instant::now());
         }
-        let silent = self.heard.is_none_or(|heard| heard.elapsed() > SILENCE);
+        let quiet = self.heard.map(|heard| heard.elapsed());
+        let silent = quiet.is_none_or(|quiet| quiet > SILENCE);
         let (leash, sent) = m.soc.with_outside(|o| {
             packets.into_iter().for_each(|p| o.heard(p));
+            // 26 frames take 120 ms.
+            o.passed(quiet.unwrap_or_default().as_micros() as u64 * 26 / 120_000);
             if silent && o.alive() {
                 o.gone();
             }

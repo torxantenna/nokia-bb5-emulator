@@ -41,6 +41,10 @@ const LATE: u64 = 870;
 /// A phone listens this far behind the clock, so that blocks are there in time.
 const BEHIND: u64 = 4;
 
+/// The network's clock goes on for so long without a word from it. A cell with nothing to say is quiet for 37
+/// frames in each round.
+const QUIET: u64 = 60;
+
 /// Blocks kept for a phone that does not take them: more than come in the time that makes it late.
 const ENOUGH: usize = 1000;
 
@@ -49,6 +53,8 @@ const ENOUGH: usize = 1000;
 pub struct Outside {
     /// The newest frame heard of, counted on beyond `cell::FRAMES`, and never small.
     newest: Option<u64>,
+    /// Frames that have passed since then.
+    since: u64,
     /// The phone goes by the network's clock.
     joined: bool,
     channel: u16,
@@ -89,7 +95,17 @@ impl Outside {
         self.down.clear();
         self.joined = self.alive();
         self.note("the phone follows the network");
-        self.newest.map(|n| n - BEHIND)
+        self.clock().map(|n| n - BEHIND)
+    }
+
+    /// The network's frame now.
+    fn clock(&self) -> Option<u64> {
+        self.newest.map(|n| n + self.since)
+    }
+
+    /// So many frames have passed since the last packet.
+    pub fn passed(&mut self, frames: u64) {
+        self.since = frames.min(QUIET);
     }
 
     /// The phone no longer follows.
@@ -125,7 +141,7 @@ impl Outside {
     /// How many frames a phone in this one may go on.
     pub fn leash(&mut self, frame: u64) -> Option<u64> {
         self.at = frame;
-        let newest = self.newest.filter(|_| self.joined)?;
+        let newest = self.clock().filter(|_| self.joined)?;
         if newest > frame + LATE {
             self.note("the phone is too slow");
             self.leave();
@@ -149,6 +165,7 @@ impl Outside {
             }
             None => 0,
         };
+        self.since = 0;
         if self.newest.is_none() {
             packet.frame = frame + cell::FRAMES;
             self.newest = Some(packet.frame);
@@ -271,6 +288,13 @@ mod tests {
         o.heard(packet(cell::FRAMES - 1, Part::Common, 0, 0, &[]));
         assert_eq!((o.newest, o.joined()), (Some(start + 5), true));
         assert_eq!(o.leash(start), Some(5));
+        // It goes on while the network is quiet, but not for ever.
+        o.passed(37);
+        assert_eq!(o.leash(start), Some(42));
+        o.passed(5000);
+        assert_eq!(o.leash(start), Some(5 + QUIET));
+        o.heard(packet(6, Part::Common, 0, 0, &[]));
+        assert_eq!((o.leash(start), o.leash(start + 20)), (Some(9), Some(0)));
         // Another clock.
         o.heard(packet(500_000, Part::Common, 0, 0, &[]));
         assert!(!o.joined() && o.alive() && o.next().is_none());
