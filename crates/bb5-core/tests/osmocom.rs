@@ -333,8 +333,15 @@ fn try_texts(version: &str) {
     ben.with(rings);
     ben.until(30, "on", |m| !m.soc.cbus.off);
     ben.until(120, "in the network again", |m| m.soc.dsp.outside.as_ref().is_some_and(|o| o.joined()));
-    // It sounds at the start anyway, so give it time.
-    ben.wait(600);
+    // The first try comes before its software has room for texts. If the second fails as well, the network's next ones
+    // come every half minute.
+    // Looking through its memory holds the phone up, so not all the time.
+    let tries = (1..=80).find(|_| {
+        ben.wait(30);
+        ben.with(|m| holds(m, "Atw"))
+    });
+    eprintln!("ben: given the text after {} s", 3 * tries.expect("the text does not come"));
+    ben.wait(30);
     ben.show("text-after");
     ben.tap("select");
     ben.wait(20);
