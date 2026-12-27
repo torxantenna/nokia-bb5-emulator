@@ -63,6 +63,16 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Lights | Shown. That BETTY's register 9 bit 7 is the keypad's light is inferred from when it goes on and off. Bit 9, a third light, was never seen in use. Without its light the screen is shown darker; how it looks on a real phone was not compared |
 | Vibration | Shown. The DSP drives the motor; its strength is ignored |
 
+## Osmocom's network
+
+With `--osmocom` the network is real software, and only the radio between it and the phones is left out (`osmocom.rs`). What is missing:
+
+| Missing | What happens |
+|---|---|
+| Speech | As with our own network: calls connect and are silent |
+| Bad reception | Every block arrives unharmed, or not at all; the signal strength is the one set in the emulator |
+| SCTP between two of the network's parts | Used as Osmocom does, but never tried: the kernel of the machine used for development lacks it, and a substitute outside this repository carried it over TCP |
+
 ## The made-up network
 
 `crates/bb5-core/src/gsm/` is a small GSM network: one cell and what stands behind it, written from the public standards (GSM 04.06, 04.08,

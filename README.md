@@ -67,6 +67,56 @@ On the desktop the window's title shows the call, and that a text came. The term
 press of a menu key at the idle screen only hides the network's name and the date; the second one acts. The firmware does this
 by itself.
 
+## Several phones, with Osmocom
+
+On Linux, several desktop phones can call and text each other. The network between them is then not ours but
+[Osmocom](https://osmocom.org)'s, free software that also runs real GSM networks. It takes the place of the made-up one. Nothing is
+transmitted: its base station here is one without a radio, and everything stays on your computer.
+
+Install it once. On Debian and Ubuntu:
+
+```bash
+sudo apt install osmo-stp osmo-hlr osmo-mgw osmo-msc osmo-bsc osmo-bts
+```
+
+The packages also start services of their own, which are in the way here. If you do not use them otherwise, switch them off
+(these are the ones of Ubuntu 24.04):
+
+```bash
+sudo systemctl disable --now osmo-stp osmo-hlr osmo-mgw osmo-msc osmo-bsc osmo-bts-virtual osmo-bts-trx osmo-bts
+```
+
+Then start the network and as many phones as you like, each with a name:
+
+```bash
+osmocom/network start
+```
+
+```bash
+target/release/bb5-desktop firmware/RM-289.zip --osmocom --phone anna &
+```
+
+```bash
+target/release/bb5-desktop firmware/RM-289.zip --osmocom --phone ben &
+```
+
+A new phone needs about half a minute until it has coverage. The network then gives it a number of four digits: dial `*#100#` on
+the phone to see it, or list all with `osmocom/network numbers`. Dial or text that number from another phone.
+`osmocom/network stop` ends the network; it remembers the numbers and undelivered texts.
+
+- Each name has a phone, a SIM card and a memory card of its own, next to the firmware: `RM-289.anna.phone`, `.sim` and `.card`.
+- Calls have no speech here either. Texts to a phone that is off wait for it.
+- The phone shows `01`, the network's number, instead of a name.
+- The keys and commands that play the other end have no use here, and say so. Ctrl+N still takes this phone's coverage away.
+- Closing a window ends its call first. If a phone's program is killed instead, the other phone stays in the call until you
+  hang up, as Osmocom's base station without a radio does not notice. Started again, the killed phone may need half a minute until it
+  can call.
+- The network runs in real time, and so must the phones. One that falls more than four seconds behind loses coverage
+  and finds it again. Two phones worked well on the 4-core cloud machine, and even on one of its cores, where they took about
+  a minute to start.
+- **Not tried yet:** two parts of the network talk over SCTP, a protocol of the Linux kernel, which the machine that this was developed on lacks.
+  There a small substitute carried it. If the script says that SCTP is missing, try `sudo modprobe sctp`.
+
 ## SIM card
 
 A new phone has a SIM card we made up, for the test network 001 01. Its PIN is 0000 and
