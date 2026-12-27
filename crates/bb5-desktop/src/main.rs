@@ -63,7 +63,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key as Pressed, NamedKey};
+use winit::keyboard::{Key as Pressed, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
@@ -393,6 +393,8 @@ struct App {
     caller: String,
     /// Keys held on the keyboard, and the one under the mouse.
     held: Vec<&'static str>,
+    /// The keys on the keyboard that hold them.
+    places: Vec<(PhysicalKey, &'static str)>,
     clicked: Option<&'static str>,
     mouse: (f64, f64),
     ctrl: bool,
@@ -490,6 +492,20 @@ impl App {
     fn press(&mut self, name: &'static str, down: bool) {
         if let (Some(phone), Some(key)) = (&mut self.phone, Key::parse(name)) {
             key.set(&mut phone.machine, down);
+        }
+    }
+
+    /// A key let go is known by its place: with Shift let go first, * comes back as 8.
+    fn typed(&mut self, place: PhysicalKey, name: Option<&'static str>, down: bool) {
+        let name = if down {
+            self.places.retain(|&(p, _)| p != place);
+            self.places.extend(name.map(|name| (place, name)));
+            name
+        } else {
+            self.places.iter().position(|&(p, _)| p == place).map(|i| self.places.remove(i).1)
+        };
+        if let Some(name) = name {
+            self.key(name, down);
         }
     }
 
@@ -667,8 +683,8 @@ impl ApplicationHandler for App {
                             phone.restart();
                         }
                     }
-                } else if let Some(name) = control(&event.logical_key) {
-                    self.key(name, down);
+                } else {
+                    self.typed(event.physical_key, control(&event.logical_key), down);
                 }
             }
             WindowEvent::CursorMoved { position, .. } => self.mouse = (position.x, position.y),
@@ -830,6 +846,7 @@ fn main() {
         texted: None,
         caller,
         held: Vec::new(),
+        places: Vec::new(),
         clicked: None,
         mouse: (0.0, 0.0),
         ctrl: false,
