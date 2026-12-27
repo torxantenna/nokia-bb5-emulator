@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate random ARM926 instruction vectors with Unicorn (pip install unicorn).
 
-usage: gen_cpu_vectors.py OUTPUT COUNT [SEED]
+usage: gen_cpu_vectors.py OUTPUT COUNT [SEED [flow]]
+With "flow", what the ordinary set leaves out: branches, loads of the PC, status registers, swaps.
 Record (little-endian u32): op, thumb, r0-r15 in, cpsr in, r0-r15 out, cpsr out, FNV-1a of the data page.
 Unaligned accesses are rejected: Unicorn reads them straight, but ARMv5 rotates (tested by hand instead).
 The data page (1 KB at DATA) starts as byte i = (i * 73 + 41) & 255.
@@ -72,6 +73,26 @@ def thumb(r):
                      0xbc00 | r.randint(1, 255), 0xc500 | r.randint(1, 255) & 0xdf or 1, 0xcd00 | r.randint(1, 255) & 0xdf or 1,
                      0xd000 | r.randint(0, 13) << 8 | r.getrandbits(8), 0xe000 | r.getrandbits(10)])
 
+def arm_flow(r):
+    cond = r.choice([14] * 3 + list(range(14))) << 28; f = lambda: r.randint(0, 7)
+    base = r.randint(8, 11)
+    return r.choice([
+        cond | 5 << 25 | r.getrandbits(25),                                             # B, BL
+        0xfa000000 | r.getrandbits(25),                                                 # BLX
+        cond | 0x012fff10 | r.randint(0, 1) << 5 | r.randint(0, 14),                    # BX, BLX register
+        cond | 0x010f0000 | f() << 12, cond | 0x0128f000 | f(), cond | 0x0328f000 | r.getrandbits(12),
+        cond | 0x01000090 | r.randint(0, 1) << 22 | base << 16 | f() << 12 | f(),       # SWP
+        cond | 0x0510f000 | r.randint(0, 1) << 23 | base << 16 | r.randint(0, 31) << 2, # LDR PC
+        cond | 0x08108000 | r.randint(0, 3) << 23 | r.randint(0, 1) << 21 | base << 16 | r.getrandbits(8),
+        cond | r.randint(0, 15) << 21 & ~(3 << 23) | 15 << 16 | f() << 12 | r.choice([0, 1 << 25]) | f(),  # with the PC
+        cond | 0x01a0f000 | f(), cond | 0x0080f000 | f() << 16 | f()])                  # to the PC
+
+def thumb_flow(r):
+    f = lambda: r.randint(0, 7)
+    return r.choice([0xe000 | r.getrandbits(11), 0xf000 | r.getrandbits(11), 0xf800 | r.getrandbits(11), 0xe800 | r.getrandbits(10) << 1,
+                     0x4700 | r.randint(0, 1) << 7 | r.randint(0, 14) << 3, 0xbd00 | r.getrandbits(8), 0x4478 | f(), 0x4678 | f(),
+                     0x4687 | r.randint(0, 14) << 3, 0xd000 | r.randint(0, 13) << 8 | r.getrandbits(8)])
+
 def value(r):
     return r.choice([r.getrandbits(32), r.getrandbits(8), 0, 1, 0x7fffffff, 0x80000000, 0xffffffff, r.getrandbits(32) & 0xffff00ff])
 
@@ -87,10 +108,11 @@ def main():
     out, count = sys.argv[1], int(sys.argv[2])
     r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
     seen = []
+    flow = 'flow' in sys.argv
     rec = bytearray(); done = tries = 0; at = CODE
     while done < count:
         tries += 1
-        t = r.random() < .4; op = thumb(r) if t else arm(r)
+        t = r.random() < .4; op = (thumb_flow if flow else thumb)(r) if t else (arm_flow if flow else arm)(r)
         at += 8
         if at >= CODE + 0x7fff0: at = CODE
         uc = engine(seen)

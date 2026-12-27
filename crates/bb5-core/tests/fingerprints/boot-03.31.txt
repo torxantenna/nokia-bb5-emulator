@@ -1,0 +1,2 @@
+  45.00 s  2178302283 instructions 697e830a67611b57 idle
+  57.00 s  2333520098 instructions 54b2ab7f6733ddbe off

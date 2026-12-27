@@ -99,7 +99,7 @@ fn mmu_translates_and_reports_faults() {
     cpu.r[0] = 1;
     cpu.r[1] = 0x10_0010;
     cpu.r[3] = 0x10_1000;
-    (0..3).for_each(|_| drop(cpu.step(&mut ram)));
+    (0..3).for_each(|_| assert_eq!(cpu.step(&mut ram), None));
     cpu.set_cpsr(USR);
     assert_eq!(cpu.step(&mut ram), None);
     assert_eq!(cpu.r[2], 0x1234);
@@ -117,7 +117,7 @@ fn aborted_load_multiple_restores_the_base() {
     cpu.mmu_setup(0x4000, 1);
     cpu.r[..4].copy_from_slice(&[1, 0xf_fffc, 5, 6]);
     ram.0.resize(0x10_0000, 0);
-    (0..3).for_each(|_| drop(cpu.step(&mut ram)));
+    (0..3).for_each(|_| assert_eq!(cpu.step(&mut ram), None));
     assert!(matches!(cpu.step(&mut ram), Some(Exception::DataAbort { address: 0x10_0000, .. })));
     assert_eq!(cpu.r[1..4], [0xf_fffc, 5, 6]);
 }

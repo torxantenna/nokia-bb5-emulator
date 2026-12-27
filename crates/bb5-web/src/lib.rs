@@ -242,6 +242,12 @@ pub extern "C" fn instructions() -> f64 {
     with(|m| m.machine.as_ref().map_or(0.0, |m| m.cpu.instructions as f64))
 }
 
+/// Half of the phone's fingerprint, the lower one first, as whole numbers of 64 bits do not fit.
+#[no_mangle]
+pub extern "C" fn fingerprint(half: u32) -> u32 {
+    with(|m| m.machine.as_ref().map_or(0, |m| (m.fingerprint() >> (32 * (half & 1))) as u32))
+}
+
 /// A number that changes with the picture on a display: 0 main, 1 outer.
 #[no_mangle]
 pub extern "C" fn picture(display: usize) -> f64 {

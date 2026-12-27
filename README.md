@@ -195,12 +195,30 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 
 ## Tests
 
+Everything, with one command; it ends with a list of what was skipped:
+
 ```bash
-BB5_FIRMWARE=/path/to/firmware.zip cargo test --release --workspace
-```
-```bash
-BB5_FIRMWARE=/path/to/firmware.zip node web/test.js
+BB5_FIRMWARE=/path/to/firmware.zip tools/check.sh
 ```
 
-The second needs `web/build.sh`, `cargo build --release` and Playwright; it compares the browser with a native run.
-Without `BB5_FIRMWARE`, tests that need the firmware are skipped. The Java test also needs `tools/midlet/build.sh`.
+| | |
+|---|---|
+| `crates/*/src` | Unit tests of the devices, the SIM card, the network and so on |
+| `bb5-core/tests/cpu_vectors.rs` | 7,000 single instructions, compared with Unicorn's results |
+| `bb5-core/tests/cpu_programs.rs` | 8,000 random programs that branch, fault, and change their own code and mappings |
+| `bb5-core/tests/firmware` | The real firmware used by pressing keys: start, calls, texts, contacts, pictures, music, camera, voice recorder, Java, battery. All but one with both versions |
+| `bb5-cli/tests` | The commands of `bb5` |
+| `web/test.js` | The page in Chromium: the same steps as a native run, then all of its controls |
+| `bb5-core/tests/osmocom.rs` | Two phones on Osmocom's network. Not part of the command's work unless that network runs; it needs an otherwise idle computer |
+
+The emulator leaves nothing to chance, so the tests in `firmware` also compare the whole phone at named points
+(memory, registers, displays, sound, count of instructions) with what an earlier version recorded in
+`bb5-core/tests/fingerprints`. A change that only makes things faster or tidier must leave them alone. If a change
+is meant to alter what the phone does, look at what the tests report, then record anew and commit the files:
+
+```bash
+BB5_FIRMWARE=/path/to/firmware.zip BB5_RECORD=1 cargo test --release -p bb5-core --test firmware --test cpu_programs
+```
+
+Tests that need the firmware are skipped without `BB5_FIRMWARE`. The browser test needs Playwright and the
+`wasm32-unknown-unknown` target.
