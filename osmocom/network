@@ -54,7 +54,16 @@ start() {
       fail "$(program "$name") did not start; its log is $state/$name.log"
     fi
   done
+  retry "$(process msc)" > /dev/null 2>&1 < /dev/null &
   echo "The network is up. Its files are in $state."
+}
+
+# Osmocom's network tries to deliver a text when a phone registers or says that it has room, and after a failure
+# not again. The centre for texts of a real network does, so have it try every half minute, while it runs.
+retry() {
+  while sleep 30 && [ "$(process msc)" = "$1" ]; do
+    (ask 4254 $'enable\nsms-queue trigger') || true
+  done
 }
 
 stop() {

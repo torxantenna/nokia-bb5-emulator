@@ -105,7 +105,7 @@ the phone to see it, or list all with `osmocom/network numbers`. Dial or text th
 `osmocom/network stop` ends the network; it remembers the numbers and undelivered texts.
 
 - Each name has a phone, a SIM card and a memory card of its own, next to the firmware: `RM-289.anna.phone`, `.sim` and `.card`.
-- Calls have no speech here either. Texts to a phone that is off wait for it.
+- Calls have no speech here either. Texts to a phone that is off wait for it, and can take about two minutes after it is switched on.
 - The phone shows `01`, the network's number, instead of a name.
 - The keys and commands that play the other end have no use here, and say so. Ctrl+N still takes this phone's coverage away.
 - Closing a window ends its call first. If a phone's program is killed instead, the other phone stays in the call until you

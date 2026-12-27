@@ -109,6 +109,10 @@ The open points work: the name, calls and texts in both directions with their co
 - **Falling behind.** Up to four seconds do no harm to a phone that only listens. A request for a channel or an answer must not be later than about a second.
 - **Vanished phones.** The virtual base station does not count missing blocks as one with a radio does, so a phone's channel stays until the
   network or the other phone ends the call, or until the phone registers again.
+- **Texts to a phone that was off** arrive before its software has room for them, just after it registers. It refuses the first try ("memory exceeded") and
+  soon asks for a connection to say that it has room. Osmocom uses that connection at once for its second try. If its link for texts is up before the phone's own,
+  the phone answers neither, and after 30 seconds Osmocom gives up until something else happens. Whether a real phone does the same is not known. Our script therefore has the
+  network try again every half minute, as the centre for texts of a real network would. In our tests, a text came 20 to 110 seconds after the phone was in the network again.
 - **The name** is sent only to a phone that says it was switched on in the same area as before. The script takes a new area at each start, so phones show the network's number, 01.
 
 More messages, resource 0xf0 unless noted:
