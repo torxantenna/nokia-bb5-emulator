@@ -121,3 +121,89 @@ fn aborted_load_multiple_restores_the_base() {
     assert!(matches!(cpu.step(&mut ram), Some(Exception::DataAbort { address: 0x10_0000, .. })));
     assert_eq!(cpu.r[1..4], [0xf_fffc, 5, 6]);
 }
+
+/// All parts of a 64 KB page go together, whichever address is named.
+#[test]
+fn a_large_page_is_dropped_whole() {
+    let (mut cpu, mut ram) = setup(&[
+        0xee01_0f10, 0xe1a0_0000, 0xe1a0_0000, // MMU on
+        0xe591_2000, 0xe594_3000, // LDR r2,[r1]; LDR r3,[r4]
+        0xee08_1f36, // drop the translation of r1
+        0xe591_6000, 0xe594_7000, // LDR r6,[r1]; LDR r7,[r4]
+    ]);
+    ram.0.resize(0x3_0000, 0);
+    ram.write32(0x4000, 0xc12);
+    ram.write32(0x4004, 0x8011);
+    let map = |ram: &mut Ram, pte: u32| (0..16).for_each(|i| ram.write32(0x8040 + i * 4, pte));
+    let (near, far) = (0x11_0010, 0x11_5c10);
+    for (at, value) in [(0x1_0010, 1), (0x1_5c10, 2), (0x2_0010, 3), (0x2_5c10, 4)] {
+        ram.write32(at, value);
+    }
+    map(&mut ram, 0x1_0ff1);
+    cpu.mmu_setup(0x4000, 1);
+    (cpu.r[0], cpu.r[1], cpu.r[4]) = (1, near, far);
+    (0..5).for_each(|_| assert_eq!(cpu.step(&mut ram), None));
+    map(&mut ram, 0x2_0ff1);
+    (0..3).for_each(|_| assert_eq!(cpu.step(&mut ram), None));
+    assert_eq!((cpu.r[2], cpu.r[3], cpu.r[6], cpu.r[7]), (1, 2, 3, 4));
+}
+
+/// A page, large page or section that moves is found again after its one translation is dropped.
+#[test]
+fn one_translation_can_be_dropped() {
+    let (mut cpu, mut ram) = setup(&[
+        0xee01_0f10, 0xe1a0_0000, 0xe1a0_0000, // MMU on
+        0xe591_2000, // LDR r2,[r1]
+        0xe585_6000, // STR r6,[r5]: the new entry
+        0xee08_1f36, // drop the translation of r1
+        0xe591_3000, // LDR r3,[r1]
+        0xe594_7000, // LDR r7,[r4], in the same page
+    ]);
+    let entries = [
+        (0x8000, 0x3000 | 0xff0 | 2, 0x5000 | 0xff0 | 2, 0x10_0010, 0x10_0c10),
+        // All sixteen entries of a large page; the program changes the first, the last two are as they will be.
+        (0x8040, 0xff1, 0x1_0ff1, 0x11_0010, 0x11_0c10),
+        (0x4008, 0x412 | 0x800, 0x10_0412 | 0x800, 0x20_3010, 0x20_3c10),
+    ];
+    ram.0.resize(0x20_0000, 0);
+    for (entry, old, new, near, far) in entries {
+        ram.write32(0x4000, 0xc12);
+        ram.write32(0x4004, 0x8011);
+        ram.write32(entry, old);
+        let place = |pte: u32, va: u32| match entry {
+            0x8000 => (pte & !0xfff) | va & 0xfff,
+            0x8040 => (pte & !0xffff) | va & 0xffff,
+            _ => (pte & !0xf_ffff) | va & 0xf_ffff,
+        };
+        for (pte, value) in [(old, 1), (new, 2)] {
+            ram.write32(place(pte, near), value);
+            ram.write32(place(pte, far), value + 10);
+        }
+        cpu = Cpu::default();
+        cpu.pc = 0x1000;
+        cpu.mmu_setup(0x4000, 1);
+        cpu.r[..8].copy_from_slice(&[1, near, 0, 0, far, entry, new, 0]);
+        (0..8).for_each(|_| assert_eq!(cpu.step(&mut ram), None));
+        assert_eq!((cpu.r[2], cpu.r[3], cpu.r[7]), (1, 2, 12), "entry {entry:x}");
+    }
+}
+
+#[test]
+fn domains_count_at_once() {
+    let (mut cpu, mut ram) = setup(&[
+        0xee01_0f10, 0xe1a0_0000, 0xe1a0_0000,
+        0xe591_2000, // LDR r2,[r1], as a client of domain 1
+        0xee03_3f10, // the domains are r3: all may use 1
+        0xe581_4000, // STR r4,[r1]
+        0xee03_5f10, // the domains are r5: nobody may use 1
+        0xe591_2000,
+    ]);
+    ram.0.resize(0x20_0000, 0);
+    ram.write32(0x4000, 0xc12);
+    ram.write32(0x4004, 0x10_0032); // nobody but the system reads, by its permissions
+    cpu.mmu_setup(0x4000, 0b0101);
+    cpu.r[..6].copy_from_slice(&[0x101, 0x10_0040, 0, 0b1101, 9, 0b0001]);
+    (0..7).for_each(|_| assert_eq!(cpu.step(&mut ram), None));
+    assert_eq!(ram.read32(0x10_0040), 9);
+    assert_eq!(cpu.step(&mut ram), Some(Exception::DataAbort { status: 0x19, address: 0x10_0040 }));
+}

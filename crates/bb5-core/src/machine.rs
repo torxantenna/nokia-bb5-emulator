@@ -1,6 +1,6 @@
 use crate::cpu::{Bus, Cpu, Exception};
 use crate::hle::{Hle, ROM_ENTRY};
-use crate::soc::Soc;
+use crate::soc::{Code, Soc};
 use crate::state::{self, State};
 
 /// Why `run` returned.
@@ -183,44 +183,118 @@ impl Machine {
             if in_rom && !self.hle.rom_call(&mut self.cpu, &mut self.soc) {
                 return Stop::UnknownRom(at);
             }
-            let at = self.cpu.pc;
-            self.soc.pc = at;
-            let exception = self.cpu.step(&mut self.soc);
-            self.soc.cycles += 1;
-            if let Some(e) = exception {
-                self.exceptions += 1;
-                // The vector itself faulting means nothing can recover.
-                if at < 0x20 || (0xffff_0000..0xffff_0020).contains(&at) {
-                    return Stop::ExceptionLoop(at);
-                }
-                if self.log_exceptions && e != Exception::Swi {
-                    eprintln!("  {at:08x}: {e:x?} lr={:08x}", self.cpu.r[14]);
-                }
-            }
-            let next = self.cpu.pc;
-            if next.wrapping_sub(at) > 4 {
-                self.history[self.history_at % HISTORY] = (at, next);
-                self.history_at += 1;
-                if next == at && !self.cpu.irq_enabled() {
-                    return Stop::Hang(at);
-                }
-            }
-            for (address, last) in &mut self.watches {
-                let v = self.soc.fetch32(*address);
-                if v != *last {
-                    let seconds = self.soc.cycles as f64 / crate::soc::timer::CPU_HZ as f64;
-                    eprintln!("  {seconds:8.3} s [{address:08x}] {last:08x} -> {v:08x} at {at:08x}, lr {:08x}", self.cpu.r[14]);
-                    *last = v;
-                }
-            }
-            if !self.calls.is_empty() || self.call_range.is_some() {
-                self.log_call(at, next);
-            }
-            if !self.breakpoints.is_empty() && self.breakpoints.contains(&next) {
-                return Stop::Breakpoint(next);
+            let stop = if self.watched() { self.step() } else { self.burst(end) };
+            if let Some(stop) = stop {
+                return stop;
             }
         }
         Stop::Budget
+    }
+
+    /// Instructions up to something that needs a look: time for a device, an access to one, or a change in
+    /// the processor's mode or mappings.
+    fn burst(&mut self, end: u64) -> Option<Stop> {
+        self.soc.limit = self.soc.next_event.min(end);
+        self.cpu.changed = false;
+        if self.cpu.mmu.piped() {
+            return self.step();
+        }
+        let start = self.soc.cycles;
+        let mut page = u32::MAX;
+        let mut code: *const Code = std::ptr::null();
+        let stop = loop {
+            if self.soc.cycles >= self.soc.limit || self.cpu.changed {
+                break None;
+            }
+            let at = self.cpu.pc;
+            if at >> 10 != page {
+                match self.cpu.code(&mut self.soc, at & !0x3ff).ok().and_then(|pa| self.soc.code(pa)) {
+                    Some(found) => (page, code) = (at >> 10, found),
+                    // Nothing to read there.
+                    None => {
+                        self.cpu.instructions += self.soc.cycles - start;
+                        return self.step();
+                    }
+                }
+            }
+            // SAFETY: `code` points into the flash or RAM since `page` was set to a real page. Those buffers
+            // stay where they are while instructions run; the one device that exchanges two of them, the
+            // memory controller, ends this loop as any access to a device does, before the next turn. Nothing
+            // borrows them between instructions.
+            let code = unsafe { &*code };
+            let op = if self.cpu.thumb { code.half(at) } else { code.word(at) };
+            self.soc.pc = at;
+            let raised = self.cpu.execute(&mut self.soc, op);
+            self.soc.cycles += 1;
+            let next = self.cpu.pc;
+            if next.wrapping_sub(at) > 4 || raised {
+                if let Some(stop) = self.jumped(at, next, raised) {
+                    break Some(stop);
+                }
+            }
+        };
+        self.cpu.instructions += self.soc.cycles - start;
+        self.cpu.at = self.soc.pc;
+        stop
+    }
+
+    /// Something other than the next instruction follows; perhaps because of an exception.
+    #[inline(always)]
+    fn jumped(&mut self, at: u32, next: u32, raised: bool) -> Option<Stop> {
+        self.history[self.history_at % HISTORY] = (at, next);
+        self.history_at += 1;
+        // Jumps into the boot ROM are looked at in `run`.
+        self.cpu.changed |= next >= 0xffff_0000;
+        if raised {
+            if let Some(stop) = self.excepted(at) {
+                return Some(stop);
+            }
+        }
+        (next == at && !self.cpu.irq_enabled()).then_some(Stop::Hang(at))
+    }
+
+    #[cold]
+    fn excepted(&mut self, at: u32) -> Option<Stop> {
+        self.exceptions += 1;
+        // The vector itself faulting means nothing can recover.
+        if at < 0x20 || (0xffff_0000..0xffff_0020).contains(&at) {
+            return Some(Stop::ExceptionLoop(at));
+        }
+        if let Some((e, _)) = self.cpu.last_exception.filter(|(e, _)| self.log_exceptions && *e != Exception::Swi) {
+            eprintln!("  {at:08x}: {e:x?} lr={:08x}", self.cpu.r[14]);
+        }
+        None
+    }
+
+    /// Whether someone wants to see every instruction.
+    fn watched(&self) -> bool {
+        !self.watches.is_empty() || !self.calls.is_empty() || self.call_range.is_some() || !self.breakpoints.is_empty()
+    }
+
+    /// One instruction, in the plain way.
+    fn step(&mut self) -> Option<Stop> {
+        let at = self.cpu.pc;
+        self.soc.pc = at;
+        let raised = self.cpu.step(&mut self.soc).is_some();
+        self.soc.cycles += 1;
+        let next = self.cpu.pc;
+        if next.wrapping_sub(at) > 4 || raised {
+            if let Some(stop) = self.jumped(at, next, raised) {
+                return Some(stop);
+            }
+        }
+        for (address, last) in &mut self.watches {
+            let v = self.soc.fetch32(*address);
+            if v != *last {
+                let seconds = self.soc.cycles as f64 / crate::soc::timer::CPU_HZ as f64;
+                eprintln!("  {seconds:8.3} s [{address:08x}] {last:08x} -> {v:08x} at {at:08x}, lr {:08x}", self.cpu.r[14]);
+                *last = v;
+            }
+        }
+        if !self.calls.is_empty() || self.call_range.is_some() {
+            self.log_call(at, next);
+        }
+        self.breakpoints.contains(&next).then_some(Stop::Breakpoint(next))
     }
 
     fn log_call(&mut self, at: u32, next: u32) {

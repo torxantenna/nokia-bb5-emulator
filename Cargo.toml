@@ -16,7 +16,7 @@ bb5-photo = { path = "crates/bb5-photo" }
 [profile.release]
 debug = 1
 lto = "thin"
-codegen-units = 4
+codegen-units = 1
 panic = "abort"
 
 # For the browser: nothing but the code.
@@ -24,7 +24,6 @@ panic = "abort"
 inherits = "release"
 debug = 0
 strip = true
-codegen-units = 1
 
 [profile.dev]
 opt-level = 1
