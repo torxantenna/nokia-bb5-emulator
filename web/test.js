@@ -215,6 +215,7 @@ const pixels = page => page.evaluate(() => {
     const keptPhoto = fs.readFileSync(await (await kept).path());
     check(keptPhoto.subarray(0, 3).toString('hex') === 'ffd8ff' && keptPhoto.length > 4000, 'and can be saved');
     await page.locator('#network').screenshot({ path: path.join(out, 'pictures.png') });
+    await page.evaluate(() => document.activeElement.blur());
     await tap('Escape', 2);
     await tap('Escape', 5);
     check(await lines(30, 44) === named, 'and goes back to its idle screen');
