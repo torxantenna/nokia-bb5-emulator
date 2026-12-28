@@ -1,2 +1,2 @@
-  62.00 s  2877614278 instructions 4dee434ccf991c7b the program runs
-  68.10 s  3395191021 instructions fe014d5d94761fd1 it has ended
+  62.00 s  2877916516 instructions e1026d1c1d13d0f7 the program runs
+  68.10 s  3395971868 instructions f26e60c3c170922d it has ended

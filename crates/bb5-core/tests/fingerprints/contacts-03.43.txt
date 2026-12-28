@@ -1,4 +1,4 @@
-  72.30 s  2541539913 instructions b6bf51fd357b67f0 saved
-  85.70 s  2738526457 instructions b5f81abb8647cece in the list
- 102.90 s  4250640879 instructions 2137a0afefd3f758 off
- 153.10 s  5580986398 instructions 6682c026a0c8ef23 on again
+  72.30 s  2541364731 instructions 014b9de906269ba8 saved
+  85.70 s  2738717958 instructions fbd754df3ebe7d55 in the list
+ 102.90 s  4250868597 instructions 2ac92ff9a5fbcd2b off
+ 153.10 s  5582288003 instructions 63385c9fa2d07cc3 on again
