@@ -117,8 +117,9 @@ pub fn packet_grant(asked: u8, frame: u64) -> Block {
     packet_channel(
         0x10,
         [asked, when[0], when[1]],
-        // Transfer 0, a block each time it sees its sign, which is 0, well protected until the network says otherwise.
-        &[(3, 2), (0, 2), (1, 1), (0, 5), (0, 1), (0, 1), (0, 3), (0, 1), (0, 1), (0, 2), (0, 1), (0, 1), (0, 5), (0, 1), (0, 1)],
+        // Transfer 0, a block each time it sees its sign, which is 0. All with the least protection (CS-4), also
+        // those with the phone's name, which are all of them: nothing gets lost here.
+        &[(3, 2), (0, 2), (1, 1), (0, 5), (0, 1), (0, 1), (0, 3), (0, 1), (0, 1), (3, 2), (1, 1), (0, 1), (0, 5), (0, 1), (0, 1)],
     )
 }
 
