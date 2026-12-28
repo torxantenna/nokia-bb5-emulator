@@ -5,10 +5,10 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
-card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts and calls without speech,
+card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts, picture messages and calls without speech,
 the web browser with a start page, files of yours and, on the desktop, real websites in a simple form, and saving the phone.
 
-**Does not:** picture messages, speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
+**Does not:** speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -42,7 +42,7 @@ Linux with X11 only. Building it on Linux needs the ALSA development files (`lib
 
 ## Network, calls and texts
 
-The phone finds a made-up GSM network called Emulator, and uses it with its own software, as it would a real one. The network exists only inside the emulator: no call or text leaves it, not even to an
+The phone finds a made-up GSM network called Emulator, and uses it with its own software, as it would a real one. The network exists only inside the emulator: no call, text or picture leaves it, not even to an
 emergency number, and none can come in from outside.
 
 Dial any number on the phone, press Send, and decide what happens at the other end: it answers, is busy, or hangs up.
@@ -54,6 +54,8 @@ You can also call the phone, from any number or from a withheld one, and answer 
 | Call the phone | Type a number, **Call the phone** | Ctrl+L, from the number given with `--caller` |
 | Text the phone | Type a number or name and the words, **Send to the phone** | In the terminal: `text 5551234 Hello`, `text "My Bank" Hello` |
 | Texts from the phone | Listed in the panel | Printed in the terminal |
+| Picture message to the phone | **Add picture**, then as a text | In the terminal: `picture 5551234 photo.jpg Hello` |
+| Picture messages from the phone | Shown in the panel, with a link to save them | Saved in the folder given with `--pictures FOLDER`; without it, type `save 5551234 photo.jpg` |
 | Coverage off or on | **Turn network off** | Ctrl+N, or start with `--network none` |
 | Name and signal strength | In the panel | `--network "My name:60"` |
 
@@ -62,6 +64,11 @@ After coverage returns, the phone needs up to a minute to find the network, or m
 While its screen is dark, it shows a new name or strength only when you press a key.
 Texts to the phone can have up to 1530 characters, or 670 with letters or signs that the network's own alphabet lacks;
 they wait until the phone is ready. The browser keeps the last 100 texts with the phone until you clear them.
+
+Picture messages carry one picture (JPEG, PNG, GIF, or whatever else the browser or program can read) and up to 1000 characters. The emulator makes the picture fit first,
+at most 640x640 and mostly below 100 KB; GIFs up to 100 KB stay as they are and may move. The phone fetches it by itself, at 2 KB a second, and then says "1 message".
+To send one from the phone, open Messaging, New message, Message, and go down to the picture symbol: it takes a new photo or one from its folders.
+It makes photos smaller, to about 9 KB. Its audio messages work too, and come out as AMR files. Up to 8 MB of files stay with the phone; then the oldest go.
 
 On the desktop the window's title shows the call, and that a text came. The terminal is the one the program was started from. Without a SIM card there is no network. While there is one, the first
 press of a menu key at the idle screen only hides the network's name and the date; the second one acts. The firmware does this
@@ -282,7 +289,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 |---|---|
 | `crates/bb5-fw` | Firmware files, flash image |
 | `crates/bb5-card` | Files on the memory card |
-| `crates/bb5-photo` | Reads pictures for the camera |
+| `crates/bb5-photo` | Reads pictures for the camera, makes them fit the phone, and saves those from it |
 | `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, made-up GSM network with packet data, start page, keys, saved state |
 | `crates/bb5-gateway` | Fetches real websites and makes them simple, for the desktop and `bb5` |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |

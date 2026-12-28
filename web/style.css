@@ -56,6 +56,11 @@ h3 { font-size: 14px; margin: 16px 0 4px; }
 #conversation p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #conversation p:first-child { color: var(--dim); }
 #conversation button { min-height: 0; padding: 4px 0; border: 0; font-size: 14px; text-decoration: underline; }
+#conversation figure { margin: 6px 0 0; }
+#conversation img, #text-attached img { display: block; max-width: 160px; max-height: 160px; border-radius: 4px; }
+#conversation a { display: inline-block; padding: 4px 0; color: inherit; overflow-wrap: anywhere; }
+#text-attached { margin: 8px 0 0; }
+#text-attached button { min-height: 0; padding: 4px 0; border: 0; font-size: 14px; text-decoration: underline; }
 #text-problem { margin: 8px 0 0; }
 .fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .fields input, .fields textarea { flex: 1 1 120px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: inherit; font: inherit; }

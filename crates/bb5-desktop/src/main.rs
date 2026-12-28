@@ -71,7 +71,7 @@ use winit::window::{Window, WindowId};
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
                    [--camera PICTURE] [--microphone FILE.wav] 
                    [--network NAME[:STRENGTH] | --network none] [--caller NUMBER]
-                   [--share FOLDER] [--internet]
+                   [--share FOLDER] [--internet] [--pictures FOLDER]
                    [--phone NAME] [--osmocom]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
@@ -97,7 +97,9 @@ Ctrl+A answers at the other end, Ctrl+B is busy there and Ctrl+H hangs up. Ctrl+
 the number given with --caller or else from a withheld one. No call ever leaves the emulator.
 
 Texts from the phone appear in the terminal this was started from. To text the phone, type there:
-text 5551234 Words, or with a name in quotes: text \"My Bank\" Words.
+text 5551234 Words, or with a name in quotes: text \"My Bank\" Words. For a picture message, type:
+picture 5551234 photo.jpg Words. Pictures from the phone are saved in the folder given with --pictures.
+Without it, the terminal says how to save them.
 
 The phone's WEB key opens a start page. With --share, the files in a folder are a website there, at
 http://files/: an index.html if there is one, or else a list.
@@ -449,6 +451,8 @@ struct App {
     title: String,
     /// Lines typed in the terminal, and what it was told about texts.
     terminal: Receiver<String>,
+    /// Where pictures from the phone go.
+    pictures: Option<PathBuf>,
     teller: terminal::Teller,
     /// Whom the phone sent a text, until the next key.
     texted: Option<String>,
@@ -631,7 +635,7 @@ impl App {
             said.push(phone.machine.soc.with_network(|n, _| terminal::act(&line, Some(n), osmocom)));
         }
         if let Some(phone) = &mut self.phone {
-            let (news, to) = self.teller.tell(&mut phone.machine.soc.dsp.network);
+            let (news, to) = self.teller.tell(&mut phone.machine.soc.dsp.network, self.pictures.as_deref());
             said.extend(news);
             self.texted = to.or(self.texted.take());
         }
@@ -864,6 +868,7 @@ fn open_sound() -> Option<sound::Sound> {
 fn main() {
     let (mut open, mut new, mut wishes) = (None, false, Wishes::default());
     let mut caller = String::new();
+    let mut pictures = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -878,12 +883,13 @@ fn main() {
                     std::process::exit(1);
                 }
             },
-            Some(what @ ("--card" | "--sim" | "--camera" | "--microphone" | "--share")) => {
+            Some(what @ ("--card" | "--sim" | "--camera" | "--microphone" | "--share" | "--pictures")) => {
                 let to = match what {
                     "--sim" => &mut wishes.sim,
                     "--card" => &mut wishes.card,
                     "--microphone" => &mut wishes.microphone,
                     "--share" => &mut wishes.share,
+                    "--pictures" => &mut pictures,
                     _ => &mut wishes.camera,
                 };
                 *to = args.next().map(PathBuf::from);
@@ -913,8 +919,12 @@ fn main() {
             _ => open = Some(PathBuf::from(arg)),
         }
     }
-    if wishes.osmocom && (wishes.share.is_some() || wishes.internet) {
-        eprintln!("bb5-desktop: --share and --internet need the made-up network, not --osmocom.");
+    if wishes.osmocom && (wishes.share.is_some() || wishes.internet || pictures.is_some()) {
+        eprintln!("bb5-desktop: --share, --internet and --pictures need the made-up network, not --osmocom.");
+        std::process::exit(1);
+    }
+    if let Some(folder) = pictures.as_ref().filter(|p| !p.is_dir()) {
+        eprintln!("bb5-desktop: {} is not a folder.", folder.display());
         std::process::exit(1);
     }
     let mut app = App {
@@ -929,6 +939,7 @@ fn main() {
         message: String::new(),
         title: String::new(),
         terminal: terminal::listen(),
+        pictures,
         teller: terminal::Teller::default(),
         texted: None,
         caller,

@@ -177,7 +177,7 @@ impl Network {
         let id = self.last + 1;
         let parts = text::deliver(from, &words, time, id as u8)?;
         parts.into_iter().for_each(|p| self.gsm.text(id, p));
-        self.keep(Text { who: from.trim().into(), words, time, ..Text::default() });
+        self.keep(Text { who: clean(from.trim()), words, time, ..Text::default() });
         Ok(())
     }
 
@@ -201,7 +201,7 @@ impl Network {
         text::push(from, &[0], time, 0)?;
         let told = self.gsm.packet.net.web.messages.post(id, from, words, &file, time);
         text::push(from, &told, time, id as u8)?.into_iter().for_each(|p| self.gsm.text(id, p));
-        self.keep(Text { who: from.trim().into(), words: words.into(), time, files: vec![file], ..Text::default() });
+        self.keep(Text { who: clean(from.trim()), words: words.into(), time, files: vec![file], ..Text::default() });
         Ok(())
     }
 

@@ -175,6 +175,48 @@ const pixels = page => page.evaluate(() => {
     await page.locator('#network').screenshot({ path: path.join(out, 'texts.png') });
     await tap('Escape', 2);
     await tap('Escape', 5);
+    // A picture for the phone: large, red above and blue below.
+    const twoColours = await page.evaluate(async () => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1200, height: 900 }), context = canvas.getContext('2d');
+      ['#f00', '#00f'].forEach((colour, i) => { context.fillStyle = colour; context.fillRect(0, i * 450, 1200, 450); });
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    await page.setInputFiles('#text-picture', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('words') });
+    await status('notes.txt is not a picture');
+    await page.setInputFiles('#text-picture', { name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(twoColours, 'base64') });
+    await page.waitForSelector('#text-attached img');
+    await page.click('#text button:not([type])');
+    await page.waitForSelector('#text-attached', { state: 'hidden' });
+    // Any longer, and the screen goes dark: the next key would only light it.
+    await exact(at += 96e6 * 18);
+    const pictures = () => page.locator('#conversation img').evaluateAll(all => Promise.all(all.map(async image => {
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight, image.closest('li').className].join(' ');
+    })));
+    check(String(await pictures()) === '640 480 ' && !(await page.textContent('#conversation')).includes('Waiting'), `the phone fetches a picture message ${await pictures()}`);
+    await page.evaluate(() => document.activeElement.blur());
+    await tap('Enter', 7);
+    const colour = async y => [...(await pixels(page)).slice((y * 240 + 120) * 3, (y * 240 + 121) * 3)].map(v => v >> 7).join('');
+    await page.locator('#main').screenshot({ path: path.join(out, 'picture.png') });
+    check(await colour(90) === '100' && await colour(200) === '001', `and shows it ${await colour(90)} ${await colour(200)}`);
+    // And one from it, with its camera.
+    for (const key of ['Escape', 'Escape']) await tap(key, 1.5);
+    for (const key of ['Enter', 'ArrowUp', 'Enter', 'Enter', 'Enter']) await tap(key, 3);
+    for (const key of ['5', '5', '5', 'ArrowDown', '4']) await tap(key, 1);
+    await tap('4', 3);
+    await tap('ArrowDown', 2);
+    await tap('Enter', 3);
+    await tap('ArrowDown', 1);
+    for (const key of ['Enter', 'Enter', 'Enter', 'Enter']) await tap(key, 7);
+    await exact(at += 96e6 * 15);
+    check((await texts())[3] === 'sent|555|H' && (await pictures())[1] === '360 480 sent', `a photo comes from the phone ${(await texts())[3]} ${(await pictures())[1]}`);
+    const kept = page.waitForEvent('download');
+    await page.click('#conversation .sent a');
+    const keptPhoto = fs.readFileSync(await (await kept).path());
+    check(keptPhoto.subarray(0, 3).toString('hex') === 'ffd8ff' && keptPhoto.length > 4000, 'and can be saved');
+    await page.locator('#network').screenshot({ path: path.join(out, 'pictures.png') });
+    await tap('Escape', 2);
+    await tap('Escape', 5);
     check(await lines(30, 44) === named, 'and goes back to its idle screen');
     await page.click('#network-on');
     await exact(at += 96e6 * 5);
@@ -208,7 +250,6 @@ const pixels = page => page.evaluate(() => {
     await tap('Escape');
     for (const key of ['Enter', 'ArrowDown', 'ArrowLeft', 'Enter', 'ArrowDown', 'ArrowDown', 'Enter']) await tap(key);
     await tap('Enter', 4);
-    const colour = async y => [...(await pixels(page)).slice((y * 240 + 120) * 3, (y * 240 + 121) * 3)].map(v => v >> 7).join('');
     check(await colour(100) === '100' && await colour(230) === '001', 'the camera sees a picture given to the page');
     await page.screenshot({ path: path.join(out, 'camera.png') });
     const seen = hash(Buffer.from(await pixels(page)));
@@ -364,7 +405,7 @@ const pixels = page => page.evaluate(() => {
     await page.screenshot({ path: path.join(out, 'sim.png'), fullPage: true });
     await page.setViewportSize({ width: 380, height: 800 });
     check(await page.inputValue('#network-name') === 'Test Net' && await page.inputValue('#network-strength') === '40', 'the network is kept with the phone');
-    check((await texts()).length === 2, 'and so are the texts');
+    check((await texts()).length === 4 && (await pictures()).length === 2, 'and so are the texts and pictures');
     await page.click('#clear-texts');
     await page.waitForFunction(() => document.getElementById('conversation').hidden);
     check((await texts()).length === 0, 'until they are cleared');
