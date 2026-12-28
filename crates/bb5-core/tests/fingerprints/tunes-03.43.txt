@@ -1,0 +1,2 @@
+  65.10 s  2565690522 instructions c7c1aafca3c9b75c it is shown
+  69.20 s  2642764284 instructions d7285003363f843f it plays

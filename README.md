@@ -5,7 +5,7 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
-card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts, picture messages and calls without speech,
+card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts, messages with pictures and tunes, and calls without speech,
 the web browser with a start page, files of yours and, on the desktop, real websites in a simple form, and saving the phone.
 
 **Does not:** speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
@@ -42,7 +42,7 @@ Linux with X11 only. Building it on Linux needs the ALSA development files (`lib
 
 ## Network, calls and texts
 
-The phone finds a made-up GSM network called Emulator, and uses it with its own software, as it would a real one. The network exists only inside the emulator: no call, text or picture leaves it, not even to an
+The phone finds a made-up GSM network called Emulator, and uses it with its own software, as it would a real one. The network exists only inside the emulator: no call, text, picture or tune leaves it, not even to an
 emergency number, and none can come in from outside.
 
 Dial any number on the phone, press Send, and decide what happens at the other end: it answers, is busy, or hangs up.
@@ -55,7 +55,8 @@ You can also call the phone, from any number or from a withheld one, and answer 
 | Text the phone | Type a number or name and the words, **Send to the phone** | In the terminal: `text 5551234 Hello`, `text "My Bank" Hello` |
 | Texts from the phone | Listed in the panel | Printed in the terminal |
 | Picture message to the phone | **Add picture**, then as a text | In the terminal: `picture 5551234 photo.jpg Hello` |
-| Picture messages from the phone | Shown in the panel, with a link to save them | Saved in the folder given with `--pictures FOLDER`; without it, type `save 5551234 photo.jpg` |
+| Tune to the phone | **Add tune**, then as a text; also together with a picture | In the terminal: `tune 5551234 song.mp3 Hello`; with a picture: `card 5551234 photo.jpg song.mp3 Hello` |
+| Pictures and sounds from the phone | Shown in the panel, with a link to save them | Saved in the folder given with `--pictures FOLDER`; without it, type `save 5551234 photo.jpg` |
 | Coverage off or on | **Turn network off** | Ctrl+N, or start with `--network none` |
 | Name and signal strength | In the panel | `--network "My name:60"` |
 
@@ -69,6 +70,10 @@ Picture messages carry one picture (JPEG, PNG, GIF, or whatever else the browser
 at most 640x640 and mostly below 100 KB; GIFs up to 100 KB stay as they are and may move. The phone fetches it by itself, at 2 KB a second, and then says "1 message".
 To send one from the phone, open Messaging, New message, Message, and go down to the picture symbol: it takes a new photo or one from its folders.
 It makes photos smaller, to about 9 KB. Its audio messages work too, and come out as AMR files. Up to 8 MB of files stay with the phone; then the oldest go.
+
+Tunes to the phone can be MIDI, MP3, AMR, AAC, M4A or WAV files. They go as they are, and play when you press **Play**. A message has room for 600 KB, as the phone itself
+refuses more; at 2 KB a second that takes five minutes. Larger files can go on the memory card. To keep a tune, open the message and choose Options, Objects, the tune,
+Options, Save, and the folder Music files. There, Options, Use tone makes it the ringtone.
 
 On the desktop the window's title shows the call, and that a text came. The terminal is the one the program was started from. Without a SIM card there is no network. While there is one, the first
 press of a menu key at the idle screen only hides the network's name and the date; the second one acts. The firmware does this
@@ -309,7 +314,7 @@ BB5_FIRMWARE=/path/to/firmware.zip tools/check.sh
 | `crates/*/src` | Unit tests of the devices, the SIM card, the network and so on |
 | `bb5-core/tests/cpu_vectors.rs` | 7,000 single instructions, compared with Unicorn's results |
 | `bb5-core/tests/cpu_programs.rs` | 8,000 random programs that branch, fault, and change their own code and mappings |
-| `bb5-core/tests/firmware` | The real firmware used by pressing keys: start, calls, texts, web pages, contacts, pictures, music, camera, voice recorder, Java, battery. All but one with both versions |
+| `bb5-core/tests/firmware` | The real firmware used by pressing keys: start, calls, texts, web pages, contacts, pictures, tunes, music, camera, voice recorder, Java, battery. All but one with both versions |
 | `bb5-cli/tests` | The commands of `bb5` |
 | `web/test.js` | The page in Chromium: the same steps as a native run, then all of its controls |
 | `bb5-core/tests/osmocom.rs` | Two phones on Osmocom's network. Not part of the command's work unless that network runs; it needs an otherwise idle computer |

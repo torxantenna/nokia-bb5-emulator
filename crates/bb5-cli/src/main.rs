@@ -30,6 +30,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--share FOLDER] [--internet]
                    [--text NUMBER:WORDS@SECONDS]... [--osmocom]
                    [--picture NUMBER:FILE[:WORDS]@SECONDS]... [--pictures FOLDER]
+                   [--tune NUMBER:FILE[:WORDS]@SECONDS]... [--picture-tune NUMBER:PICTURE:TUNE[:WORDS]@SECONDS]...
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
@@ -42,6 +43,7 @@ bb5 card works on card images; --card puts one in the phone, and what the phone 
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
 --picture sends the phone a picture message, made to fit; --pictures saves the files of those from the phone in a folder.
+--tune sends it a MIDI, MP3, AMR, AAC, M4A or WAV file as it is, and --picture-tune one message with both.
 --osmocom turns the phone to Osmocom's network on this computer (see osmocom/network) instead of ours.
 --microphone plays a WAV file to the phone each time it records; without it, the microphone hears silence.
 --camera shows the phone's camera a JPEG or PNG file; without it, the camera sees a drawn landscape.
@@ -170,7 +172,8 @@ enum Input {
     Ring(String),
     /// Text the phone, from this number.
     Text(String, String),
-    Picture(String, Vec<u8>, String),
+    /// The same with files.
+    Message(String, Vec<(String, Vec<u8>)>, String),
     /// The other end of a call does something.
     Far(fn(&mut Network, u64)),
     CardOut,
@@ -340,7 +343,21 @@ fn run() -> Result<(), String> {
                 let v = value()?;
                 let ((from, rest), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--picture NUMBER:FILE[:WORDS]@SECONDS")?;
                 let (file, words) = rest.split_once(':').unwrap_or((rest, ""));
-                inputs.push((cycles(at)?, Input::Picture(from.into(), bb5_photo::for_message(file.as_ref())?, words.into())));
+                inputs.push((cycles(at)?, Input::Message(from.into(), vec![(String::new(), bb5_photo::for_message(file.as_ref())?)], words.into())));
+            }
+            "--tune" => {
+                let v = value()?;
+                let ((from, rest), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--tune NUMBER:FILE[:WORDS]@SECONDS")?;
+                let (file, words) = rest.split_once(':').unwrap_or((rest, ""));
+                inputs.push((cycles(at)?, Input::Message(from.into(), vec![bb5_photo::tune_for_message(file.as_ref())?], words.into())));
+            }
+            "--picture-tune" => {
+                let v = value()?;
+                let (what, at) = v.rsplit_once('@').ok_or("--picture-tune NUMBER:PICTURE:TUNE[:WORDS]@SECONDS")?;
+                let parts: Vec<&str> = what.splitn(4, ':').collect();
+                let &[from, picture, tune, ..] = &parts[..] else { return Err("--picture-tune NUMBER:PICTURE:TUNE[:WORDS]@SECONDS".into()) };
+                let files = vec![(String::new(), bb5_photo::for_message(picture.as_ref())?), bb5_photo::tune_for_message(tune.as_ref())?];
+                inputs.push((cycles(at)?, Input::Message(from.into(), files, parts.get(3).copied().unwrap_or("").into())));
             }
             "--pictures" => pictures = Some(value()?.into()),
             "--answer" => inputs.push((cycles(&value()?)?, Input::Far(|n, _| n.answer()))),
@@ -446,8 +463,8 @@ fn run() -> Result<(), String> {
         m.soc.dsp.network.gsm.packet.net.web.files = Some(Box::new(folder));
     }
     m.soc.dsp.network.gsm.verbose = io || network_log;
-    if osmocom && inputs.iter().any(|i| matches!(i.1, Input::Picture(..))) {
-        return Err("Osmocom's network here has no packet data, which picture messages need".into());
+    if osmocom && inputs.iter().any(|i| matches!(i.1, Input::Message(..))) {
+        return Err("Osmocom's network here has no packet data, which messages with files need".into());
     }
     #[cfg(target_os = "linux")]
     let mut osmocom = if osmocom {
@@ -488,8 +505,8 @@ fn run() -> Result<(), String> {
                 Input::Text(from, words) => {
                     m.soc.with_network(|n, now| n.text(&from, &words, time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
                 }
-                Input::Picture(from, picture, words) => {
-                    m.soc.with_network(|n, now| n.picture(&from, &words, picture, time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
+                Input::Message(from, files, words) => {
+                    m.soc.with_network(|n, now| n.message(&from, &words, files, time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
                 }
                 Input::Far(act) => m.soc.with_network(act),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),

@@ -6,7 +6,6 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Tunes and sounds in messages to the phone | MIDI, MP3 and AMR files from the computer, sent like pictures and unchanged | Small, low risk. The phone played a MIDI tune in the [study](picture-messages-study.md); MP3 and AMR have to be tried |
 
 ## Not planned
 
@@ -39,4 +38,5 @@ What could be added next, in the suggested order. Nothing here is started or pro
 - Internet: the phone's browser with a start page and files of yours, on the desktop and in the browser version
 - Internet: real websites in a simple form, on the desktop, once switched on
 - Picture messages: pictures and words to and from the computer, with the phone's own message editor and camera
+- Tunes in messages to the phone, also as its ringtone
 - Made-up GSM network: signal bars, a name, texts, and calls without speech, in both directions, through the phone's own GSM software

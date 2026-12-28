@@ -34,6 +34,8 @@ struct Module {
     converter: Converter,
     /// Files that the phone can open in its browser.
     shared: Basket,
+    /// Files for the next message to the phone, with their names.
+    enclosed: Vec<(String, Vec<u8>)>,
 }
 
 /// The most of them, in bytes.
@@ -362,28 +364,26 @@ pub unsafe extern "C" fn text(from: *mut u8, from_length: usize, words: *mut u8,
     let from = String::from_utf8_lossy(&take(from, from_length)).into_owned();
     let words = String::from_utf8_lossy(&take(words, words_length)).into_owned();
     with(|m| {
-        let done = m.network(|n, _| n.text(&from, &words, time as i64)).unwrap_or(Err("There is no phone."));
+        let files = std::mem::take(&mut m.enclosed);
+        let send = |n: &mut Network| if files.is_empty() { n.text(&from, &words, time as i64) } else { n.message(&from, &words, files, time as i64) };
+        let done = m.network(|n, _| send(n)).unwrap_or(Err("There is no phone."));
         m.result(done.map(|_| Vec::new()).map_err(Into::into))
     })
 }
 
-/// The same with a picture: a JPEG, PNG or GIF file that fits the phone.
+/// Put a file into the next text: a picture that fits the phone, or a tune.
 ///
 /// # Safety
-/// See `take`; the first two are UTF-8.
+/// See `take`; the name is UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn text_picture(from: *mut u8, from_length: usize, words: *mut u8, words_length: usize, picture: *mut u8, length: usize, time: f64) -> u32 {
-    let from = String::from_utf8_lossy(&take(from, from_length)).into_owned();
-    let words = String::from_utf8_lossy(&take(words, words_length)).into_owned();
-    let picture = take(picture, length);
-    with(|m| {
-        let done = m.network(|n, _| n.picture(&from, &words, picture, time as i64)).unwrap_or(Err("There is no phone."));
-        m.result(done.map(|_| Vec::new()).map_err(Into::into))
-    })
+pub unsafe extern "C" fn text_enclose(name: *mut u8, name_length: usize, data: *mut u8, length: usize) {
+    let name = String::from_utf8_lossy(&take(name, name_length)).into_owned();
+    let data = take(data, length);
+    with(|m| m.enclosed.push((name, data)))
 }
 
-/// Put a file of the text with this number in the output. Returns 0 if there is none, 2, 3 or 4 if it
-/// is a JPEG, PNG or GIF picture by how it begins, and 1 if it is anything else.
+/// Put a file of the text with this number in the output. Returns 0 if there is none, 1 if it is neither picture nor tune
+/// by how it begins, 2 to 4 for JPEG, PNG and GIF pictures, and 5 to 10 for MIDI, AMR, WAV, MP3, AAC and M4A tunes.
 #[no_mangle]
 pub extern "C" fn text_file(id: u32, place: usize) -> u32 {
     with(|m| {
@@ -394,7 +394,7 @@ pub extern "C" fn text_file(id: u32, place: usize) -> u32 {
             Some("image/jpeg") => 2,
             Some("image/png") => 3,
             Some(_) => 4,
-            None => 1,
+            None => mms::tune(&file.data).and_then(|(_, end)| ["mid", "amr", "wav", "mp3", "aac", "m4a"].iter().position(|e| *e == end)).map_or(1, |i| i as u32 + 5),
         };
         m.output = file.data;
         kind
