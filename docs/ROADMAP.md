@@ -6,8 +6,7 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Internet: a gateway on the desktop | Real sites, simplified for the phone; secure ones too | Medium. How readable modern pages get is open |
-| Internet: Java programs, picture messages | Programs that go online; pictures to and from the computer | Not studied |
+| Picture messages | Pictures to and from the computer | Not studied |
 
 ## Not planned
 
@@ -38,4 +37,5 @@ What could be added next, in the suggested order. Nothing here is started or pro
 - Microphone: the voice recorder hears your computer's microphone or a sound file
 - Several phones on Osmocom's network, on the desktop under Linux: calls and texts between them
 - Internet: the phone's browser with a start page and files of yours, on the desktop and in the browser version
+- Internet: real websites in a simple form, on the desktop, once switched on
 - Made-up GSM network: signal bars, a name, texts, and calls without speech, in both directions, through the phone's own GSM software

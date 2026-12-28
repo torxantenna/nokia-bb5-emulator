@@ -5,8 +5,8 @@ could open. Temporary code answered it, kept out of the emulator.
 
 ## Since the study
 
-The first step of the recommendation is built: packet data in `gsm/packet/`, and TCP, HTTP, the start page and files in `net/`. The gateway to real sites is not.
-Learned while building it, with both firmware versions:
+The first two steps of the recommendation are built: packet data in `gsm/packet/`; TCP, HTTP, the start page and files in `net/`; and the gateway to real sites in
+`crates/bb5-gateway`. Learned while building it, with both firmware versions:
 
 - Forms work, sent in the address (`GET`) or on their own (`POST`), and so does the address box of our start page.
 - **Speed:** about 2 KB a second at CS-4 in one slot, which is most of what the slot carries. From key press to page: about 15 seconds for 20 KB. Of a page of 50 KB
@@ -16,6 +16,16 @@ Learned while building it, with both firmware versions:
   (06 34), and updates its area afterwards. A download then goes on, also after coverage was lost for ten seconds, or after the phone was saved and loaded.
 - The phone's browser does not show a page that comes with an error code; it says "No server access" instead. So what went wrong is told to it in pages without one.
 - The phone's first message in a frame can be empty. It says only that the phone is there.
+
+**Real websites** followed, on the desktop. What that taught:
+
+- **How readable are modern pages?** Articles, documentation, lists and searches read well: Wikipedia, PyPI, docs.rs, the Rust book and the RFC Editor were
+  tried on the phone. One rule set serves all sites. The main part comes first, and rows of short links go to the end. Sites that need scripts stay empty.
+- **Size.** Parts of 8 KB open in 5 to 8 seconds of the phone's time, plus about a second for each 2 KB of pictures.
+- **A site's error page** is handed over as a good one, with a line on top, as the phone would not show it otherwise.
+- **Opening a connection twice.** The phone asks again after 3 seconds, and the network has to repeat its first answer exactly. Otherwise the page comes half a minute later.
+- **Java programs** go online after the phone's question "Allow network access?". A small one fetched example.com and got it byte for byte.
+- `CONNECT`, which an address with `https://` begins with, is refused. We forge no certificates.
 
 ## Results
 
