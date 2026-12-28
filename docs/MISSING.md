@@ -86,13 +86,13 @@ over its blocks is in the [radio study](radio-study.md).
 | Speech | Calls are silent, and stay so. The DSP's own program handles speech, which never reaches the main program; anything we played would be our invention. See the [study](speech-study.md) |
 | Real websites | On the desktop only, and in a simple form: no scripts, styles, films or SVG pictures. The browser version reaches only our start page and files of yours, as a web page may not read other sites |
 | Secure pages (`https`) | Refused. The phone's own encryption is from its time |
-| Picture messages | The network has no server for them yet. With one they work, see the [study](picture-messages-study.md) |
+| Picture messages | The operator's message server is ours. To the phone they carry one picture and words; tunes, sounds and videos not yet. See the [study](picture-messages-study.md) |
 | Email, instant messages, the shops | They have nothing to connect to |
 | Fast packet data | One timeslot, about 2 KB a second. A real network gave the phone up to four, and EDGE; ours offers neither |
 | Packet data on Osmocom's network | Not passed on |
 | Compression, confirmed frames (LLC), a second data connection | Refused or not offered. The phone goes on without them |
 | Packet data during a call | The phone stops it by itself and goes on afterwards. A call or text reaches a phone that is loading a page about three seconds late |
-| Delivery reports, broadcasts | Reports that the phone asks for never come |
+| Delivery reports, broadcasts | Reports that the phone asks for never come, nor those for picture messages |
 | Second call, conference | Refused. One call at a time |
 | Service codes such as `*#21#` | The network answers "not supported", and the phone says "Request not completed" |
 | Ciphering, checking the SIM card's key | The network asks for neither |

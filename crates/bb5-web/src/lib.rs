@@ -7,6 +7,7 @@ use bb5_core::controls::CONTROLS;
 use bb5_core::frontend::{self, describe, Line, Looks, Pace, Resumed, Slots};
 use bb5_core::net::files::Basket;
 use bb5_core::microphone::{Clip, Converter};
+use bb5_core::mms;
 use bb5_core::network::{Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::scene::Picture;
@@ -336,7 +337,8 @@ pub extern "C" fn texts_changed() -> u32 {
 
 /// Put the conversation in the output. Every text ends with the byte 0x1e and has these parts, between
 /// bytes 0x1f: 1 if from the phone, the other end, when in seconds from 1970-01-01 in local time, 0 if
-/// it waits, 1 if it arrived, 2 if it did not, and the words. New ones from the phone get `time`.
+/// it waits, 1 if it arrived, 2 if it did not, its number, and the words. Then come its files, each as
+/// name and size with 0x1d between. New texts from the phone get `time`.
 #[no_mangle]
 pub extern "C" fn texts(time: f64) {
     with(|m| {
@@ -344,7 +346,8 @@ pub extern "C" fn texts(time: f64) {
         let network = &mut machine.soc.dsp.network;
         network.set_time(time as i64);
         let texts = network.texts().iter().map(|t| {
-            format!("{}\x1f{}\x1f{}\x1f{}\x1f{}\x1e", t.sent as u8, t.who, t.time, t.fate as u8, t.words)
+            let files: String = t.files.iter().map(|f| format!("\x1f{}\x1d{}", f.name, f.data.len())).collect();
+            format!("{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}{files}\x1e", t.sent as u8, t.who, t.time, t.fate as u8, t.id, t.words)
         });
         m.output = texts.collect::<String>().into_bytes();
     })
@@ -361,6 +364,40 @@ pub unsafe extern "C" fn text(from: *mut u8, from_length: usize, words: *mut u8,
     with(|m| {
         let done = m.network(|n, _| n.text(&from, &words, time as i64)).unwrap_or(Err("There is no phone."));
         m.result(done.map(|_| Vec::new()).map_err(Into::into))
+    })
+}
+
+/// The same with a picture: a JPEG, PNG or GIF file that fits the phone.
+///
+/// # Safety
+/// See `take`; the first two are UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn text_picture(from: *mut u8, from_length: usize, words: *mut u8, words_length: usize, picture: *mut u8, length: usize, time: f64) -> u32 {
+    let from = String::from_utf8_lossy(&take(from, from_length)).into_owned();
+    let words = String::from_utf8_lossy(&take(words, words_length)).into_owned();
+    let picture = take(picture, length);
+    with(|m| {
+        let done = m.network(|n, _| n.picture(&from, &words, picture, time as i64)).unwrap_or(Err("There is no phone."));
+        m.result(done.map(|_| Vec::new()).map_err(Into::into))
+    })
+}
+
+/// Put a file of the text with this number in the output. Returns 0 if there is none, 2, 3 or 4 if it
+/// is a JPEG, PNG or GIF picture by how it begins, and 1 if it is anything else.
+#[no_mangle]
+pub extern "C" fn text_file(id: u32, place: usize) -> u32 {
+    with(|m| {
+        let texts = m.machine.as_ref().map(|m| m.soc.dsp.network.texts());
+        let file = texts.and_then(|t| t.iter().find(|t| t.id == id)?.files.get(place)).filter(|f| !f.data.is_empty());
+        let Some(file) = file.cloned() else { return 0 };
+        let kind = match mms::picture(&file.data) {
+            Some("image/jpeg") => 2,
+            Some("image/png") => 3,
+            Some(_) => 4,
+            None => 1,
+        };
+        m.output = file.data;
+        kind
     })
 }
 

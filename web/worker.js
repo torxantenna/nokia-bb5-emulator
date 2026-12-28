@@ -56,8 +56,11 @@ function texts() {
   conversation = now;
   wasm.texts(clock());
   postMessage({ type: 'texts', texts: text().split('\x1e').slice(0, -1).map(line => {
-    const [sent, who, time, fate, words] = line.split('\x1f');
-    return { sent: sent === '1', who, time: +time, fate: +fate, words };
+    const [sent, who, time, fate, id, words, ...files] = line.split('\x1f');
+    return { sent: sent === '1', who, time: +time, fate: +fate, id: +id, words, files: files.map(file => {
+      const [name, size] = file.split('\x1d');
+      return { name, size: +size };
+    }) };
   }) });
 }
 
@@ -416,10 +419,19 @@ const actions = {
     const bytes = new TextEncoder().encode(number);
     wasm.ring(pass(bytes), bytes.length);
   },
-  text({ from, words }) {
+  text({ from, words, picture }) {
     const [who, what] = [from, words].map(part => new TextEncoder().encode(part));
-    const sent = wasm.text(pass(who), who.length, pass(what), what.length, clock());
+    const sent = picture
+      ? wasm.text_picture(pass(who), who.length, pass(what), what.length, pass(new Uint8Array(picture)), picture.byteLength, clock())
+      : wasm.text(pass(who), who.length, pass(what), what.length, clock());
     postMessage({ type: 'texted', problem: sent ? '' : text() });
+  },
+  // A file of a text, under the name that the page has for it.
+  'text-file'({ id, place, key }) {
+    const kind = wasm.text_file(id, place);
+    // Only what is a picture by its contents is shown as one.
+    const type = ['', 'application/octet-stream', 'image/jpeg', 'image/png', 'image/gif'][kind];
+    if (kind) postMessage({ type: 'text-file', key, file: new Blob([output().slice()], { type }) });
   },
   'clear-texts': () => wasm.clear_texts(),
   'far-end': ({ what }) => wasm.far_end(what),

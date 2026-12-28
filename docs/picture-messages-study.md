@@ -1,7 +1,7 @@
 # Picture messages: what the study found
 
 The question was whether the emulated phone could send and receive picture messages (MMS) with its own software, and what our made-up network would
-have to add. Temporary code answered it, kept out of the emulator.
+have to add. Temporary code answered it, kept out of the emulator. What was built afterwards is [at the end](#since-the-study).
 
 ## Results
 
@@ -58,3 +58,15 @@ Worth building; small to medium, as packet data, HTTP and texts are there alread
 
 Pictures from the computer should be made to fit the phone first, about 640x480 at most, so that they arrive in seconds. All of it stays in the emulator: no message goes to a real number.
 With `--osmocom` it does not work, as packet data does not.
+
+## Since the study
+
+Picture messages are part of the emulator now, as recommended. New findings, on both versions unless noted:
+
+- **Speed from the phone:** all of it now goes out with the fastest coding (CS-4), and the photo takes 8 seconds instead of 18. The phone puts its name in every block,
+  not only in the first ones, and blocks with the name keep the slowest coding unless the network's grant says otherwise. The study had missed that bit of the grant.
+- **A name as sender** works as with texts (03.43). Several receivers arrive as several numbers in one message (03.43).
+- **Interrupted while fetching:** after a loss of coverage the phone goes on where it was (03.43). Switched off halfway, it fetches the message about
+  a minute after it is on again. The server keeps it until then, also in a saved phone.
+- **Audio messages** that the phone records leave it as AMR files (03.43). Videos and delivery reports are still not tried.
+- **A message sent while the phone starts** waits, as texts do (03.43).

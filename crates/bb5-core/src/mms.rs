@@ -309,6 +309,7 @@ impl Message {
             }
             self.words += &text;
         } else if kind != LAYOUT {
+            let kind = kind.chars().filter(|c| !c.is_control()).collect();
             self.attachments.push(Attachment { name: plain(&name.unwrap_or_default()), kind, data: data.to_vec() });
         }
     }

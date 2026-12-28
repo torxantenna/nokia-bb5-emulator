@@ -12,6 +12,43 @@ const keyboard = {
   PageDown: 'volume-down', f: 'fold',
 };
 
+// The texts and picture messages, and their files as the page can show or save them.
+let conversation = [];
+const files = new Map();
+function showFile({ name, size: bytes, key }) {
+  const figure = document.createElement('figure'), file = files.get(key);
+  if (!bytes) figure.textContent = `${name}: no longer kept, as newer ones needed the room`;
+  if (!file) return figure;
+  const link = document.createElement('a');
+  if (file.shown) figure.append(Object.assign(document.createElement('img'), { src: file.url, alt: name, onload: toLast }));
+  Object.assign(link, { href: file.url, download: name, textContent: `Save ${name} (${size(bytes)})` });
+  figure.append(link);
+  return figure;
+}
+const toLast = () => { $('conversation').scrollTop = $('conversation').scrollHeight; };
+function showTexts() {
+  const list = $('conversation');
+  list.hidden = $('clear-texts').hidden = !conversation.length;
+  list.replaceChildren(...conversation.map(({ sent, who, time, fate, words, files: attached }) => {
+    const row = document.createElement('li'), head = document.createElement('p'), body = document.createElement('p');
+    const other = document.createElement('button');
+    other.type = 'button';
+    other.textContent = who;
+    other.title = 'Write from this number';
+    other.onclick = () => {
+      $('text-from').value = who;
+      $('text-words').focus();
+    };
+    const when = new Date(time * 1000).toLocaleString([], { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' });
+    head.append(sent ? 'To ' : 'From ', other, ` ${when}${['. Waiting for the phone', '', '. Not delivered'][fate]}`);
+    body.textContent = words;
+    row.className = sent ? 'sent' : '';
+    row.append(head, ...attached.map(showFile), body);
+    return row;
+  }));
+  toLast();
+}
+
 function press(name, down) {
   if (!(name in index) || held.has(name) === down) return;
   down ? held.add(name) : held.delete(name);
@@ -80,32 +117,36 @@ const handle = {
     $('busy').hidden = !(can & 2);
     $('hang-up').hidden = !(can & 4);
   },
+  'text-file'({ key, file }) {
+    if (!files.has(key)) return;
+    files.set(key, { url: URL.createObjectURL(file), shown: file.type.startsWith('image/') });
+    showTexts();
+  },
   texts({ texts }) {
-    const list = $('conversation');
-    list.hidden = $('clear-texts').hidden = !texts.length;
-    list.replaceChildren(...texts.map(({ sent, who, time, fate, words }) => {
-      const row = document.createElement('li'), head = document.createElement('p'), body = document.createElement('p');
-      const other = document.createElement('button');
-      other.type = 'button';
-      other.textContent = who;
-      other.title = 'Write from this number';
-      other.onclick = () => {
-        $('text-from').value = who;
-        $('text-words').focus();
-      };
-      const when = new Date(time * 1000).toLocaleString([], { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' });
-      head.append(sent ? 'To ' : 'From ', other, ` ${when}${['. Waiting for the phone', '', '. Not delivered'][fate]}`);
-      body.textContent = words;
-      row.className = sent ? 'sent' : '';
-      row.append(head, body);
-      return row;
-    }));
-    list.scrollTop = list.scrollHeight;
+    conversation = texts;
+    // Fetch the files that are new, and forget those that are gone.
+    const keys = new Set();
+    for (const text of texts) text.files.forEach((file, place) => {
+      if (!file.size) return;
+      file.key = [text.id, place, text.time, file.size, file.name].join('/');
+      keys.add(file.key);
+      if (files.has(file.key)) return;
+      files.set(file.key, null);
+      send('text-file', { id: text.id, place, key: file.key });
+    });
+    for (const [key, file] of files) {
+      if (keys.has(key)) continue;
+      if (file) URL.revokeObjectURL(file.url);
+      files.delete(key);
+    }
+    showTexts();
   },
   texted({ problem }) {
     $('text-problem').textContent = problem;
     $('text-problem').hidden = !problem;
-    if (!problem) $('text-words').value = '';
+    if (problem) return;
+    $('text-words').value = '';
+    attach(null);
   },
   state: ({ message }) => say(message || 'The phone is on.'),
   note: ({ message }) => say(message),
@@ -384,8 +425,50 @@ $('ring').onsubmit = event => {
 };
 $('text').onsubmit = event => {
   event.preventDefault();
-  send('text', { from: $('text-from').value, words: $('text-words').value });
+  send('text', { from: $('text-from').value, words: $('text-words').value, picture: attached });
 };
+// A picture for the phone, whose screen has 240x320 dots and which gets about 2 KB a second.
+let attached = null;
+function attach(blob, bytes = null) {
+  const [image] = $('text-attached').children;
+  if (image.src) URL.revokeObjectURL(image.src);
+  attached = bytes;
+  if (blob) image.src = URL.createObjectURL(blob);
+  else image.removeAttribute('src');
+  $('text-attached').hidden = !blob;
+  $('text-words').required = !blob;
+}
+async function fit(file) {
+  const picture = await createImageBitmap(file);
+  // Small GIFs stay as they are, as they may move.
+  if (file.size <= 100 << 10 && picture.width <= 640 && await file.slice(0, 4).text() === 'GIF8') return file;
+  const scale = Math.min(1, 640 / picture.width, 640 / picture.height);
+  const [width, height] = [picture.width, picture.height].map(n => Math.max(1, Math.round(n * scale)));
+  const canvas = Object.assign(document.createElement('canvas'), { width, height });
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(picture, 0, 0, width, height);
+  let blob;
+  for (const quality of [0.8, 0.6, 0.4, 0.2]) {
+    blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', quality));
+    if (blob.size <= 100 << 10) break;
+  }
+  return blob;
+}
+$('text-picture').onchange = async ({ target }) => {
+  const [file] = target.files;
+  target.value = '';
+  if (!file) return;
+  try {
+    const blob = await fit(file);
+    attach(blob, await blob.arrayBuffer());
+  } catch {
+    say(`${file.name} is not a picture this browser can show.`);
+  }
+};
+$('text-attached').lastElementChild.onclick = () => attach(null);
 $('clear-texts').onclick = () => send('clear-texts');
 $('answer').onclick = () => send('far-end', { what: 1 });
 $('busy').onclick = () => send('far-end', { what: 2 });
