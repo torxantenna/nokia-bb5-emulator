@@ -83,7 +83,7 @@ Worth building, in this order. Each step is useful by itself.
 1. **Packet data and pages of our own**, in the core, for the desktop and the browser version. Large; the risky part is what this study did.
 2. **The gateway to the internet on the desktop**, off until you switch it on, as the phone would then really go online. Medium. Simplifying modern pages is
    open-ended, so start with text, links and pictures.
-3. **Java programs that use the internet, and picture messages** between the phone and the computer. Not studied. Picture messages went through the operator's server
+3. **Java programs that use the internet, and picture messages** between the phone and the computer. Studied [since then](picture-messages-study.md). Picture messages went through the operator's server
    (`mmsc.cingular.com`), whose place the network would take.
 
 What is real: the phone and all its software. What is ours: the cell, the network and the gateway, as with calls and texts.
