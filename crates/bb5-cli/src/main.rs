@@ -2,6 +2,7 @@
 
 use bb5_core::controls::Key;
 use bb5_core::microphone::Clip;
+use bb5_core::net::files::Folder;
 use bb5_core::network::{Fate, Network, Settings};
 use bb5_core::sim::Sim;
 use bb5_core::soc::lcd::Panel;
@@ -25,6 +26,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
                    [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
                    [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
+                   [--share FOLDER]
                    [--text NUMBER:WORDS@SECONDS]... [--osmocom]
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
@@ -32,6 +34,7 @@ ADDR is hexadecimal. --io logs every device access, from --after on.
 --power says how long the power key is held from the start (1 second); --key taps a key (for 0.1 s): a name as listed by --keys, or a matrix number as #15.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
+--share makes the files in a folder a website for the phone, at http://files/; nothing goes out to the internet.
 --network names the made-up mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
@@ -252,6 +255,7 @@ fn run() -> Result<(), String> {
     let mut camera_log = false;
     let mut microphone = None;
     let mut network_log = false;
+    let mut share = None;
     let mut osmocom = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
@@ -329,6 +333,7 @@ fn run() -> Result<(), String> {
             "--busy" => inputs.push((cycles(&value()?)?, Input::Far(Network::busy))),
             "--hang-up" => inputs.push((cycles(&value()?)?, Input::Far(Network::hang_up))),
             "--osmocom" => osmocom = true,
+            "--share" => share = Some(Folder::open(value()?.as_ref())?),
             "--network-log" => network_log = true,
             "--card-out" => inputs.push((cycles(&value()?)?, Input::CardOut)),
             "--card-in" => {
@@ -421,6 +426,9 @@ fn run() -> Result<(), String> {
     m.soc.simif.verbose = io || sim_log;
     m.soc.i2c.camera.verbose = io || camera_log;
     m.soc.show_camera(camera);
+    if let Some(folder) = share {
+        m.soc.dsp.network.gsm.packet.net.web.files = Some(Box::new(folder));
+    }
     m.soc.dsp.network.gsm.verbose = io || network_log;
     #[cfg(target_os = "linux")]
     let mut osmocom = if osmocom {

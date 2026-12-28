@@ -206,10 +206,10 @@ pub fn hash(mut h: u64, bytes: &[u8]) -> u64 {
 pub const HASH_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 /// Raise when the saved fields change.
-const MAGIC: &[u8; 8] = b"BB5STA15";
+const MAGIC: &[u8; 8] = b"BB5STA16";
 /// Earlier formats, of which `unpack_flash` still reads the beginning.
-const EARLIER: [&[u8; 8]; 12] =
-    [b"BB5STA03", b"BB5STA04", b"BB5STA05", b"BB5STA06", b"BB5STA07", b"BB5STA08", b"BB5STA09", b"BB5STA10", b"BB5STA11", b"BB5STA12", b"BB5STA13", b"BB5STA14"];
+const EARLIER: [&[u8; 8]; 13] =
+    [b"BB5STA03", b"BB5STA04", b"BB5STA05", b"BB5STA06", b"BB5STA07", b"BB5STA08", b"BB5STA09", b"BB5STA10", b"BB5STA11", b"BB5STA12", b"BB5STA13", b"BB5STA14", b"BB5STA15"];
 const PAGE: usize = 256;
 
 /// Wrap saved fields for storage. Empty pages, most of the RAM, take a byte.

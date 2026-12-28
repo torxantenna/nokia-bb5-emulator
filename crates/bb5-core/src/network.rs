@@ -116,7 +116,7 @@ fn clean(words: &str) -> String {
 
 impl Network {
     /// After the phone has started again: the settings and texts stay, a call does not.
-    pub fn restarted(&self) -> Network {
+    pub fn restarted(&mut self) -> Network {
         Network { settings: self.settings.clone(), gsm: self.gsm.restarted(), texts: self.texts.clone(), last: self.last, news: self.news, ..Default::default() }
     }
 
