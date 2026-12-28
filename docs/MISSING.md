@@ -48,7 +48,7 @@ Its program (flash 0x01380000) is never run. `soc/dsp/` answers the messages the
 | Documentation of the DSP core and of the messages between it and the MCU | Mailbox and message layouts come from the firmware's own code and crash dumps. The [radio study](radio-study.md) has those for GSM; their names and some of their meaning are inferred |
 | Meaning of the shared value table (IDs 2 to 14) | Published with zero values. The audio code reads 2 to 8 |
 | Answers to messages f3 (from 34), e6 (32, 36, 39, 80), 15 (39), fd (25, 26) | None is sent. No harm seen so far |
-| Radio | One made-up GSM cell; see "The made-up network" below. No neighbouring cells, no 3G, and no packet data |
+| Radio | One made-up GSM cell; see "The made-up network" below. No neighbouring cells and no 3G |
 | Sound | Music and tones play. The MCU decodes and mixes music itself, so the DSP's program is not needed for it. Ring sizes, block lengths and the loudness of tones are ours. Loudspeaker, earpiece and headset are not told apart, and the phone's own amplifier and equalizer settings are ignored |
 | Microphone | The voice recorder records a sound file or the computer's microphone; without either, silence. Its loudness is ours, and the phone's own settings for gain and echo are ignored |
 | Speech codecs, echo control | None |
@@ -77,13 +77,20 @@ With `--osmocom` the network is real software, and only the radio between it and
 
 `crates/bb5-core/src/gsm/` is a small GSM network: one cell and what stands behind it, written from the public standards (GSM 04.06, 04.08,
 04.11, 05.02). It is outside the phone. Registering, dialling, ringing and texts are the work of the phone's own software, which talks to
-it as to any other network, in blocks of 23 bytes. Wireshark reads what both sides say without complaint. How the phone hands
+it as to any other network, in blocks of 23 bytes. Packet data (GSM 04.60, 04.64, 04.65) is in `gsm/packet/`, and what is behind it, one
+computer that answers for every name, in `crates/bb5-core/src/net/`. Wireshark reads what both sides say without complaint. How the phone hands
 over its blocks is in the [radio study](radio-study.md).
 
 | Missing or made up | Effect |
 |---|---|
 | Speech | Calls are silent, and stay so. The DSP's own program handles speech, which never reaches the main program; anything we played would be our invention. See the [study](speech-study.md) |
-| Internet (packet data) | The cell offers none, so the browser and the shops cannot connect. Picture messages need it too. The phone's side is all in the main program, and a [study](internet-study.md) opened pages with it |
+| Real websites | The phone reaches only our start page and files of yours. A gateway to real ones is planned, see the [study](internet-study.md) |
+| Secure pages (`https`) | Refused. The phone's own encryption is from its time |
+| Picture messages, email, instant messages, the shops | They have nothing to connect to |
+| Fast packet data | One timeslot, about 2 KB a second. A real network gave the phone up to four, and EDGE; ours offers neither |
+| Packet data on Osmocom's network | Not passed on |
+| Compression, confirmed frames (LLC), a second data connection | Refused or not offered. The phone goes on without them |
+| Packet data during a call | The phone stops it by itself and goes on afterwards. A call or text reaches a phone that is loading a page about three seconds late |
 | Delivery reports, broadcasts | Reports that the phone asks for never come |
 | Second call, conference | Refused. One call at a time |
 | Service codes such as `*#21#` | The network answers "not supported", and the phone says "Request not completed" |
@@ -153,7 +160,7 @@ keeps a record that is still there after a restart.
 | Length of `Manager.playTone` | Right up to 2.55 s; longer tones start again from zero. The firmware counts them in 10 ms steps and seems to keep one byte; whether a real phone does the same is unknown |
 | Speed of a real phone | The test program, which redraws its whole screen each time, reaches 48 pictures a second. A real phone's processor runs at 224 MHz and we count 96 million instructions a second, so heavy games may be slower here, or not: nothing was compared |
 | Jazelle, the processor's own Java mode | Reported as absent; the firmware then interprets programs in software |
-| Internet | Programs that need it have nothing to connect to |
+| Internet | Programs were not tried with it. They can reach only the start page and files of yours |
 
 ## Not tested
 

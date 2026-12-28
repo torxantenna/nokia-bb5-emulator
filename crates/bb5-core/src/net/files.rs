@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Something with files in it. Folders are separated by `/`, and paths do not begin with one.
 pub trait Files {
@@ -11,8 +12,8 @@ pub trait Files {
 }
 
 /// Files in memory, by their paths.
-#[derive(Default)]
-pub struct Basket(pub BTreeMap<String, Vec<u8>>);
+#[derive(Clone, Default)]
+pub struct Basket(pub BTreeMap<String, Arc<[u8]>>);
 
 impl Files for Basket {
     fn list(&self, folder: &str) -> Option<Vec<String>> {
@@ -23,7 +24,7 @@ impl Files for Basket {
     }
 
     fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.0.get(path).cloned()
+        self.0.get(path).map(|data| data.to_vec())
     }
 }
 
@@ -138,7 +139,7 @@ mod tests {
 
     #[test]
     fn folders() {
-        let basket = Basket(["a.txt", "b/c.gif", "b/d/e.jpg", "b/z.mid"].map(|n| (n.to_string(), vec![1])).into());
+        let basket = Basket(["a.txt", "b/c.gif", "b/d/e.jpg", "b/z.mid"].map(|n| (n.to_string(), [1].into())).into());
         assert_eq!(basket.list("").unwrap(), ["a.txt", "b/"]);
         assert_eq!(basket.list("b/").unwrap(), ["c.gif", "d/", "z.mid"]);
         assert_eq!((basket.list("x/"), Basket::default().list("")), (None, Some(vec![])));

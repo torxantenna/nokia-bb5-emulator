@@ -11,6 +11,7 @@ mod boot;
 mod camera;
 mod contacts;
 mod files;
+mod internet;
 mod java;
 mod microphone;
 mod network;

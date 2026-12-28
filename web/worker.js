@@ -43,6 +43,11 @@ function line() {
   postMessage({ type: 'network', on: on === '1', strength: +strength, name, state, can });
 }
 
+function shared() {
+  wasm.shared();
+  postMessage({ type: 'shared', files: text() });
+}
+
 // The conversation in texts, when it has changed.
 let conversation = -1;
 function texts() {
@@ -302,6 +307,20 @@ const actions = {
     if (!wasm.card_blank()) throw Error(text());
     replaced = true;
     await changed('The phone starts again with a new memory card.', 1);
+  },
+  // Files for the phone's browser, { path, bytes }, for as long as this page is open.
+  share({ files }) {
+    let problem = '';
+    for (const { path, bytes } of files) {
+      const name = new TextEncoder().encode(path);
+      if (!wasm.share(pass(name), name.length, pass(new Uint8Array(bytes)), bytes.byteLength)) problem ||= `Not added: ${text()}.`;
+    }
+    shared();
+    if (problem) postMessage({ type: 'note', message: problem });
+  },
+  unshare() {
+    wasm.unshare();
+    shared();
   },
   'move-card': ({ inside }) => changed(inside ? 'The phone starts again with its memory card.' : 'The phone starts again without its memory card.', inside),
   // Files are { name, time, bytes }, with the time in seconds since 1970, local time.

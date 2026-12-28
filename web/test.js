@@ -288,6 +288,29 @@ const pixels = page => page.evaluate(() => {
     await page.locator('#microphone').screenshot({ path: path.join(out, 'microphone.png') });
     await page.click('#silence');
     check(await page.isVisible('#use-microphone') && await page.isHidden('#silence'), 'which can be turned off again');
+    // The phone's browser, with a file of the page's visitor.
+    const site = path.join(out, 'site');
+    fs.mkdirSync(path.join(site, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(site, 'index.html'), '<html><body><table width="100%" bgcolor="#00ff00"><tr><td>Hello</td></tr></table></body></html>');
+    fs.writeFileSync(path.join(site, 'sub', 'b.txt'), 'b');
+    fs.writeFileSync(path.join(site, '.hidden'), 'no');
+    await page.setInputFiles('#share-folder', site);
+    await page.waitForFunction(() => document.querySelectorAll('#shared li').length === 2);
+    check(String(await page.locator('#shared li').allTextContents()) === 'index.html 1 KB,sub/b.txt 1 KB', `the page lists the files for the phone's browser: ${await page.locator('#shared li').allTextContents()}`);
+    await page.locator('#internet').screenshot({ path: path.join(out, 'internet.png') });
+    await tap('Escape', 3);
+    await page.evaluate(() => press('browser', true));
+    await exact(at + 96e5);
+    await page.evaluate(() => press('browser', false));
+    await exact(at += 96e6 * 25);
+    await page.locator('#main').screenshot({ path: path.join(out, 'start page.png') });
+    await tap('Enter', 12);
+    const green = (await pixels(page)).filter((_, i, all) => i % 3 === 0 && all[i] < 16 && all[i + 1] > 240 && all[i + 2] < 16).length;
+    check(green > 2000, `the phone opens a file of this computer in its browser (${green})`);
+    await page.locator('#main').screenshot({ path: path.join(out, 'own page.png') });
+    await page.click('#unshare');
+    await page.waitForFunction(() => document.getElementById('shared').hidden);
+    await tap('Escape', 5);
     // The Restart button keeps the flash and starts at the beginning.
     await page.click('#restart');
     await status('The phone is on');

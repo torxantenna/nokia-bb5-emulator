@@ -1,7 +1,21 @@
 # The phone's internet: what the study found
 
 The question was whether the emulated phone could go online with its own software, what our made-up network would have to offer, and what the phone
-could open. Temporary code answered it, kept out of the emulator. **Nothing here is built yet.**
+could open. Temporary code answered it, kept out of the emulator.
+
+## Since the study
+
+The first step of the recommendation is built: packet data in `gsm/packet/`, and TCP, HTTP, the start page and files in `net/`. The gateway to real sites is not.
+Learned while building it, with both firmware versions:
+
+- Forms work, sent in the address (`GET`) or on their own (`POST`), and so does the address box of our start page.
+- **Speed:** about 2 KB a second at CS-4 in one slot, which is most of what the slot carries. From key press to page: about 15 seconds for 20 KB. Of a page of 50 KB
+  the phone has all after 30 seconds, and then needs 10 or more to lay it out. 100 KB took about two minutes. Pages for the phone should stay under 20 to 30 KB.
+- The phone cannot send while it receives, so its TCP confirmations come every few seconds in bundles. The network may have 16 KB on the way, and must not repeat anything too soon.
+- During a download the phone does not hear pages for calls and texts; it takes them when a transfer ends. For a call it asks to suspend packet data
+  (06 34), and updates its area afterwards. A download then goes on, also after coverage was lost for ten seconds, or after the phone was saved and loaded.
+- The phone's browser does not show a page that comes with an error code; it says "No server access" instead. So what went wrong is told to it in pages without one.
+- The phone's first message in a frame can be empty. It says only that the phone is there.
 
 ## Results
 

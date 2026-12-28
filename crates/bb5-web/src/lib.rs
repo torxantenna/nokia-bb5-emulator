@@ -5,6 +5,7 @@
 
 use bb5_core::controls::CONTROLS;
 use bb5_core::frontend::{self, describe, Line, Looks, Pace, Resumed, Slots};
+use bb5_core::net::files::Basket;
 use bb5_core::microphone::{Clip, Converter};
 use bb5_core::network::{Network, Settings};
 use bb5_core::sim::Sim;
@@ -30,7 +31,12 @@ struct Module {
     /// What the microphone hears: a recording, or else what the page sends.
     clip: Option<Clip>,
     converter: Converter,
+    /// Files that the phone can open in its browser.
+    shared: Basket,
 }
+
+/// The most of them, in bytes.
+const SHARED: usize = 64 << 20;
 
 impl Module {
     fn card(&mut self) -> Option<&mut Card> {
@@ -51,6 +57,14 @@ impl Module {
 
     fn network<T>(&mut self, act: impl FnOnce(&mut Network, u64) -> T) -> Option<T> {
         self.machine.as_mut().map(|m| m.soc.with_network(act))
+    }
+
+    /// Let the phone have the shared files as they are now.
+    fn share(&mut self) {
+        if let Some(machine) = &mut self.machine {
+            let files = Some(self.shared.clone()).filter(|s| !s.0.is_empty());
+            machine.soc.dsp.network.gsm.packet.net.web.files = files.map(|f| Box::new(f) as _);
+        }
     }
 
     /// 1, or 0 with a message in the output.
@@ -125,6 +139,7 @@ pub unsafe extern "C" fn start(zip: *mut u8, length: usize) -> u32 {
                     m.outside.sim = old.sim.or(m.outside.sim.take());
                 }
                 m.machine = Some(machine);
+                m.share();
                 m.output = version.into_bytes();
                 1
             }
@@ -635,6 +650,40 @@ pub unsafe extern "C" fn card_add(name: *mut u8, name_length: usize, data: *mut 
         let Some(card) = m.card() else { return 0 };
         let added = bb5_card::add(card, &bb5_card::place(&name), &data, bb5_card::date(time as i64));
         m.result(added.map(|()| Vec::new()).map_err(|e| format!("{name}: {e}")))
+    })
+}
+
+/// Add a file, by its path, to those that the phone can open in its browser, or replace it. Returns 1, or
+/// 0 with a message.
+///
+/// # Safety
+/// See `take`.
+#[no_mangle]
+pub unsafe extern "C" fn share(path: *mut u8, path_length: usize, data: *mut u8, length: usize) -> u32 {
+    let path = String::from_utf8_lossy(&take(path, path_length)).into_owned();
+    let data = take(data, length);
+    with(|m| {
+        let others: usize = m.shared.0.iter().filter(|(p, _)| **p != path).map(|(_, d)| d.len()).sum();
+        if others + data.len() > SHARED {
+            return m.result(Err(format!("{path} does not fit into {} MB", SHARED >> 20)));
+        }
+        m.shared.0.insert(path, data.into());
+        m.share();
+        1
+    })
+}
+
+/// The files that the phone can open in its browser, a line each: bytes, path.
+#[no_mangle]
+pub extern "C" fn shared() {
+    with(|m| m.output = m.shared.0.iter().map(|(path, data)| format!("{}\t{path}\n", data.len())).collect::<String>().into_bytes());
+}
+
+#[no_mangle]
+pub extern "C" fn unshare() {
+    with(|m| {
+        m.shared.0.clear();
+        m.share();
     })
 }
 
