@@ -91,6 +91,11 @@ impl Net {
             return Vec::new();
         }
         if s.flags & OPEN != 0 {
+            // The phone asks again when our answer took long. It holds on to the first one that arrives.
+            // A new connection has a number far from the old one's.
+            if let Some(link) = self.links.get(&end).filter(|l| (1..1 << 20).contains(&l.next.wrapping_sub(s.number))) {
+                return vec![if link.open { link.packet(end, ACK, link.end(), &[], None) } else { link.greeting(end) }];
+            }
             self.count += 1;
             if self.links.len() >= LINKS {
                 let oldest = self.links.iter().min_by_key(|(_, l)| l.age).map(|(end, _)| *end);
@@ -104,6 +109,11 @@ impl Net {
             return vec![answer];
         }
         let Some(link) = self.links.get_mut(&end) else { return refuse(ADDRESS, from, s).into_iter().collect() };
+        if !link.open && s.flags & ACK != 0 && s.confirms != link.base {
+            // It means a connection that we do not know.
+            self.links.remove(&end);
+            return refuse(ADDRESS, from, s).into_iter().collect();
+        }
         if s.flags & ACK != 0 {
             link.confirmed(s, now);
         }
@@ -387,6 +397,30 @@ mod tests {
             }
             assert!(far.ended && far.net.links.is_empty() && far.net.due().is_none(), "one of {loses} lost");
         }
+    }
+
+    #[test]
+    fn asking_twice_opens_one_connection() {
+        let mut net = Net::default();
+        let mut say = |flags, number, confirms, data: &[u8], now| {
+            let packets = net.receive(&ip::segment(PHONE.0, ADDRESS, &Segment { from: PHONE.1, to: PAGES, number, confirms, flags, room: 5000, size: None, data }), now);
+            packets.iter().map(|p| match Packet::read(p).unwrap().kind {
+                Kind::Segment(s) => (s.flags, s.number, s.confirms),
+                _ => panic!(),
+            }).collect::<Vec<_>>()
+        };
+        let first = say(OPEN, 100, 0, &[], 0);
+        assert_eq!((first[0].0, first[0].2), (OPEN | ACK, 101));
+        // Our answer took long.
+        assert_eq!(say(OPEN, 100, 0, &[], 3 * CPU_HZ), first);
+        let base = first[0].1.wrapping_add(1);
+        assert_eq!(say(ACK, 101, base, b"GET", 4 * CPU_HZ), [(ACK, base, 104)]);
+        assert_eq!(say(OPEN, 100, 0, &[], 5 * CPU_HZ), [(ACK, base, 104)]);
+        // Something else from the same door is a new one, which must be opened with our number.
+        let other = say(OPEN, 900, 0, &[], 6 * CPU_HZ);
+        assert_eq!((other[0].0, other[0].2), (OPEN | ACK, 901));
+        assert_eq!(say(ACK, 901, other[0].1.wrapping_add(7), b"GET", 7 * CPU_HZ)[0].0, RESET | ACK);
+        assert_eq!(net.links.len(), 0);
     }
 
     #[test]

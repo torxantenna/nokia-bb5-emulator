@@ -52,6 +52,7 @@ use bb5_core::sim::Sim;
 use bb5_core::soc::sd::Card;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
+use bb5_gateway::Gateway;
 use picture::{Picture, HEIGHT, WIDTH};
 use std::fs::File;
 use std::io::Write;
@@ -70,7 +71,8 @@ use winit::window::{Window, WindowId};
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
                    [--camera PICTURE] [--microphone FILE.wav] 
                    [--network NAME[:STRENGTH] | --network none] [--caller NUMBER]
-                   [--share FOLDER] [--phone NAME] [--osmocom]
+                   [--share FOLDER] [--internet]
+                   [--phone NAME] [--osmocom]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
@@ -98,7 +100,11 @@ Texts from the phone appear in the terminal this was started from. To text the p
 text 5551234 Words, or with a name in quotes: text \"My Bank\" Words.
 
 The phone's WEB key opens a start page. With --share, the files in a folder are a website there, at
-http://files/: an index.html if there is one, or else a list. Nothing goes out to the real internet.
+http://files/: an index.html if there is one, or else a list.
+
+--internet lets the phone open real websites, simplified for it, and Ctrl+W switches that on and off. The
+phone then really goes online from this computer. Its pages pass through this program unencrypted, with
+everything you type into them, so passwords do not belong there. Your home network stays out of reach.
 
 --phone gives the phone a name, for several phones with the same firmware. Each has a window, a SIM card
 with a subscriber number of its own, and files of its own: FIRMWARE.NAME.phone, .sim and .card.
@@ -110,9 +116,11 @@ Keys: digits * # | arrows, Enter | Q and E soft keys | S send, Esc end (hold: of
       Page up and down: volume | F fold | Ctrl+R restart | Ctrl+M sound off or on
       Ctrl+I SIM card out or in | Ctrl+P charger in or out | Ctrl+up, down: battery fuller, emptier
       Ctrl+K picture for the camera | Ctrl+U microphone on or off | Ctrl+N network off or on
+      Ctrl+W real websites on or off
       Ctrl+L call the phone | Ctrl+A answer, Ctrl+B busy, Ctrl+H hang up at the other end";
 
 const BUSY: &str = "There is a call already.";
+const ONLINE: &str = "The phone can open real websites now. Do not type passwords there.";
 const NO_OSMOCOM: &str = "Osmocom's network does not run; osmocom/network start starts it.";
 
 /// The firmware's key for a key on the keyboard.
@@ -151,6 +159,8 @@ struct Wishes {
     osmocom: bool,
     /// The folder that the phone sees as a website.
     share: Option<PathBuf>,
+    /// The phone may open real websites.
+    internet: bool,
     /// The phone's name, for one of several.
     name: Option<String>,
 }
@@ -181,6 +191,8 @@ struct Phone {
     /// Held while a phone with a name is open, so that no other window writes its files.
     _lock: Option<File>,
     osmocom: Option<Osmocom>,
+    /// The way to real websites, once it was used.
+    gateway: Option<Gateway>,
     /// Where the memory card is kept; there may be none yet.
     card: PathBuf,
     sim: PathBuf,
@@ -255,7 +267,30 @@ impl Phone {
             attach(&mut machine);
         }
         let (card, sim) = (wishes.card.unwrap_or(own), wishes.sim.unwrap_or(own_sim));
-        Ok((Phone { name: wishes.name, file, _lock: lock, osmocom, card, sim, spare, machine, pace: Pace::default(), crashed: false }, note))
+        let mut phone = Phone { name: wishes.name, file, _lock: lock, osmocom, card, sim, spare, machine, pace: Pace::default(), crashed: false, gateway: None };
+        if wishes.internet {
+            phone.go_online(true);
+        }
+        Ok((phone, note))
+    }
+
+    fn online(&self) -> bool {
+        self.machine.soc.dsp.network.gsm.packet.net.web.online
+    }
+
+    fn go_online(&mut self, on: bool) {
+        self.machine.soc.dsp.network.gsm.packet.net.web.online = on;
+        if on {
+            self.gateway.get_or_insert_default();
+        }
+    }
+
+    /// Take the phone's requests to the internet, and give it the answers that have come.
+    fn fetch(&mut self) {
+        let Some(gateway) = &mut self.gateway else { return };
+        for (id, answer) in gateway.exchange(&mut self.machine.soc.dsp.network.gsm.packet.net.web) {
+            self.machine.soc.with_network(|n, _| n.gsm.packet.net.web.answer(id, answer));
+        }
     }
 
     fn restart(&mut self) {
@@ -437,7 +472,7 @@ impl App {
         let camera = self.wishes.camera.take();
         let microphone = self.wishes.microphone.take();
         // The cards were for the first firmware only.
-        let next = Wishes { osmocom: self.wishes.osmocom, share: self.wishes.share.clone(), name: self.wishes.name.clone(), ..Default::default() };
+        let next = Wishes { osmocom: self.wishes.osmocom, share: self.wishes.share.clone(), internet: self.wishes.internet, name: self.wishes.name.clone(), ..Default::default() };
         match Phone::open(firmware, new, std::mem::replace(&mut self.wishes, next)) {
             Ok((phone, note)) => {
                 self.teller = terminal::Teller::new(&phone.machine.soc.dsp.network);
@@ -694,6 +729,17 @@ impl ApplicationHandler for App {
                         self.hearing = if on { Hearing::Computer(None) } else { Hearing::Nothing };
                         self.message = if on { "The phone hears your microphone when it records." } else { "The phone's microphone hears nothing." }.into();
                     }
+                } else if self.ctrl && down && event.logical_key == Pressed::Character("w".into()) {
+                    if let (Some(phone), false) = (&mut self.phone, event.repeat) {
+                        self.message = if phone.osmocom.is_some() {
+                            terminal::OSMOCOM.into()
+                        } else {
+                            // Also for the next firmware dropped here.
+                            self.wishes.internet = !phone.online();
+                            phone.go_online(self.wishes.internet);
+                            if self.wishes.internet { ONLINE.into() } else { "The phone opens only its start page and your files.".into() }
+                        };
+                    }
                 } else if self.ctrl && down && event.logical_key == Pressed::Character("p".into()) {
                     if let (Some(phone), false) = (&mut self.phone, event.repeat) {
                         let soc = &mut phone.machine.soc;
@@ -741,6 +787,9 @@ impl ApplicationHandler for App {
             Some(name) => format!("Nokia 6555 {name}"),
             None => "Nokia 6555".into(),
         };
+        if self.phone.as_ref().is_some_and(Phone::online) {
+            title += " (real internet)";
+        }
         match (line, &self.texted) {
             (Some(line), _) => title += &format!(": {}", line.text.trim_end_matches('.')),
             (None, Some(to)) => title += &format!(": Text to {to}"),
@@ -771,6 +820,7 @@ impl ApplicationHandler for App {
                     Some(osmocom) => phone.pace.run_with(&mut phone.machine, 12.0, now, |m| osmocom.exchange(m)),
                     None => phone.pace.run(&mut phone.machine, 12.0, now),
                 };
+                phone.fetch();
                 phone.crashed = !matches!(stop, Stop::Budget | Stop::PowerOff);
                 // Collected for the command line's reports only; they would grow without end here.
                 phone.machine.soc.dsp.log.clear();
@@ -819,6 +869,7 @@ fn main() {
         match arg.to_str() {
             Some("--new") => new = true,
             Some("--no-sim") => wishes.no_sim = true,
+            Some("--internet") => wishes.internet = true,
             Some("--osmocom") => wishes.osmocom = true,
             Some("--phone") => match args.next().and_then(|a| a.into_string().ok()) {
                 Some(name) if fit(&name) => wishes.name = Some(name),
@@ -862,8 +913,8 @@ fn main() {
             _ => open = Some(PathBuf::from(arg)),
         }
     }
-    if wishes.osmocom && wishes.share.is_some() {
-        eprintln!("bb5-desktop: --share needs the made-up network, not --osmocom.");
+    if wishes.osmocom && (wishes.share.is_some() || wishes.internet) {
+        eprintln!("bb5-desktop: --share and --internet need the made-up network, not --osmocom.");
         std::process::exit(1);
     }
     let mut app = App {
