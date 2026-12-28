@@ -12,7 +12,7 @@ const FILES: &str = "files";
 const GONE: &str = "cingular.com";
 
 /// Words that end a page.
-pub const NO_INTERNET: &str = "This address is on the internet, which this phone does not reach. It opens the start page and your own files.";
+pub const NO_INTERNET: &str = "This address is on the internet, which is switched off for this phone. In the desktop version, Ctrl+W switches it on. The start page and your own files always work.";
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Request {
@@ -23,12 +23,17 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     /// The phone wants to go on using the connection.
-    stay: bool,
+    pub stay: bool,
 }
 
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, value)| &value[..])
+    }
+
+    /// The phone's browser asks for a page to show, rather than for a picture, or a program for something.
+    pub fn wants_page(&self) -> bool {
+        self.header("Accept").is_some_and(|a| a.contains("text/html"))
     }
 
     /// The site without its port, what comes after it without the question, and the question.
@@ -57,9 +62,14 @@ impl Answer {
 
     /// A page of our own, from its title and what it says, in XHTML.
     pub fn page(status: u16, title: &str, says: &str) -> Answer {
+        Answer::document(status, title, &format!("<h2>{}</h2>{says}", escape(title)))
+    }
+
+    /// The same without showing the title, which only names the page.
+    pub fn document(status: u16, title: &str, says: &str) -> Answer {
         let page = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html PUBLIC \"-//WAPFORUM//DTD XHTML Mobile 1.0//EN\" \"http://www.wapforum.org/DTD/xhtml-mobile10.dtd\">\n\
-             <html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>{0}</title></head><body><h2>{0}</h2>{says}</body></html>",
+             <html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>{}</title></head><body>{says}</body></html>",
             escape(title)
         );
         Answer::new(status, "application/xhtml+xml; charset=UTF-8", page.into_bytes())
@@ -79,7 +89,7 @@ impl Answer {
 
     fn bytes(&self, request: &Request) -> Vec<u8> {
         // Pictures, programs and tunnels need the code.
-        let page = request.method != "CONNECT" && request.header("Accept").is_some_and(|a| a.contains("text/html"));
+        let page = request.method != "CONNECT" && request.wants_page();
         let status = if self.explains && page { 200 } else { self.status };
         let mut head = format!("HTTP/1.1 {status} {}\r\n", if status < 400 { "OK" } else { "Error" });
         let stay = if request.stay { "Keep-Alive" } else { "close" };
@@ -154,7 +164,8 @@ impl crate::state::State for (u64, Vec<u8>, bool) {
 
 impl Web {
     pub fn restarted(&mut self) -> Web {
-        Web { online: self.online, files: self.files.take(), ..Default::default() }
+        // The count goes on, as answers to earlier requests may still come.
+        Web { count: self.count, online: self.online, files: self.files.take(), ..Default::default() }
     }
 
     /// Take a request from what the phone sent, if there is a whole one.
@@ -255,7 +266,7 @@ impl Web {
         } else {
             "<p>You can share files of yours with this phone. They appear here.</p>".into()
         };
-        let internet = if self.online { "" } else { "<p>Real websites cannot be opened.</p>" };
+        let internet = if self.online { "" } else { "<p>Real websites are switched off.</p>" };
         let form = "<form action=\"http://emulator/go\" method=\"get\"><p>Address:<br/><input type=\"text\" name=\"to\" value=\"\"/><br/><input type=\"submit\" value=\"Open\"/></p></form>";
         Answer::page(200, "Emulator", &format!("<p>The start page of this emulated phone.</p>{files}{form}{internet}"))
     }

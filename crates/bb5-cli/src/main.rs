@@ -9,6 +9,7 @@ use bb5_core::soc::lcd::Panel;
 use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
+use bb5_gateway::Gateway;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -26,7 +27,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--battery PERCENT[@SECONDS]]... [--charger in|out[@SECONDS]]...
                    [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
                    [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
-                   [--share FOLDER]
+                   [--share FOLDER] [--internet]
                    [--text NUMBER:WORDS@SECONDS]... [--osmocom]
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
@@ -35,6 +36,7 @@ ADDR is hexadecimal. --io logs every device access, from --after on.
 bb5 card works on card images; --card puts one in the phone, and what the phone writes goes into the file.
 --card-out and --card-in move the card while the phone runs, which it does not notice.
 --share makes the files in a folder a website for the phone, at http://files/; nothing goes out to the internet.
+--internet lets the phone's browser open real websites, simplified; the phone stands still while they are fetched.
 --network names the made-up mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
@@ -256,6 +258,7 @@ fn run() -> Result<(), String> {
     let mut microphone = None;
     let mut network_log = false;
     let mut share = None;
+    let mut internet = false;
     let mut osmocom = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     while let Some(a) = args.next() {
@@ -334,6 +337,7 @@ fn run() -> Result<(), String> {
             "--hang-up" => inputs.push((cycles(&value()?)?, Input::Far(Network::hang_up))),
             "--osmocom" => osmocom = true,
             "--share" => share = Some(Folder::open(value()?.as_ref())?),
+            "--internet" => internet = true,
             "--network-log" => network_log = true,
             "--card-out" => inputs.push((cycles(&value()?)?, Input::CardOut)),
             "--card-in" => {
@@ -405,6 +409,7 @@ fn run() -> Result<(), String> {
     if let Some(path) = load {
         let then = m.load(&std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))?;
         inputs.retain(|i| i.0 >= m.soc.cycles);
+        m.soc.with_network(|n, _| n.gsm.packet.net.resumed());
         saved_cards = Some(then);
     }
     if let Some(path) = &card {
@@ -442,6 +447,8 @@ fn run() -> Result<(), String> {
     if osmocom {
         return Err("Osmocom's network runs on Linux only".into());
     }
+    let mut gateway = internet.then(Gateway::default);
+    m.soc.dsp.network.gsm.packet.net.web.online = internet;
     m.log_exceptions = exceptions;
     m.breakpoints = breaks;
     inputs.push((after, Input::Log(calls)));
@@ -489,7 +496,7 @@ fn run() -> Result<(), String> {
         let to_input = inputs.peek().map_or(u64::MAX, |i| i.0 - m.soc.cycles);
         // Off a round number, to not run in step with the firmware's own timers.
         let resolution = if profile.is_some() && m.soc.cycles >= after { 96_137 } else { u64::MAX };
-        let slice = left.min(resolution).min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 }).min(if microphone.is_some() { CPU_HZ / 100 } else { u64::MAX });
+        let slice = left.min(resolution).min(to_input).min(if until.is_some() { 1000 } else { 10_000_000 }).min(if gateway.is_some() { CPU_HZ / 100 } else { u64::MAX }).min(if microphone.is_some() { CPU_HZ / 100 } else { u64::MAX });
         #[cfg(target_os = "linux")]
         let slice = match &mut osmocom {
             Some(osmocom) => {
@@ -507,6 +514,11 @@ fn run() -> Result<(), String> {
         let stop = m.run(slice);
         if let Some(clip) = &mut microphone {
             clip.play(&mut m.soc);
+        }
+        if let Some(gateway) = &mut gateway {
+            let mut come = gateway.exchange(&mut m.soc.dsp.network.gsm.packet.net.web);
+            come.extend(std::iter::from_fn(|| gateway.wait()));
+            come.into_iter().for_each(|(id, answer)| m.soc.with_network(|n, _| n.gsm.packet.net.web.answer(id, answer)));
         }
         if sound.is_some() {
             heard.extend(m.soc.take_sound());
