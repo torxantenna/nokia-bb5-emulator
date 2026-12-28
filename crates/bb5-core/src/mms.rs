@@ -71,6 +71,29 @@ pub fn picture(data: &[u8]) -> Option<&'static str> {
     [(&b"\xff\xd8\xff"[..], "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF8", "image/gif")].into_iter().find(|(start, _)| data.starts_with(start)).map(|(_, kind)| kind)
 }
 
+/// The kind of a tune or sound that the phone plays, by how it begins, and how names of such files end.
+pub fn tune(data: &[u8]) -> Option<(&'static str, &'static str)> {
+    let at = |place: usize, what: &[u8]| data.get(place..).is_some_and(|d| d.starts_with(what));
+    let bits = |mask: u8, is: u8| data.len() > 2 && data[0] == 0xff && data[1] & mask == is;
+    if at(0, b"MThd") {
+        Some(("audio/midi", "mid"))
+    } else if at(0, b"#!AMR\n") {
+        Some(("audio/amr", "amr"))
+    } else if at(0, b"RIFF") && at(8, b"WAVE") {
+        Some(("audio/x-wav", "wav"))
+    } else if at(0, b"ID3") || bits(0xe6, 0xe2) {
+        Some(("audio/mpeg", "mp3"))
+    } else if bits(0xf6, 0xf0) {
+        Some(("audio/aac", "aac"))
+    } else if at(4, b"ftyp") {
+        // Such files hold sound, video or both: each track says what it is.
+        let tracks: Vec<&[u8]> = data.windows(16).filter(|w| w.starts_with(b"hdlr")).map(|w| &w[12..]).collect();
+        (tracks.contains(&&b"soun"[..]) && !tracks.contains(&&b"vide"[..])).then_some(("audio/mp4", "m4a"))
+    } else {
+        None
+    }
+}
+
 /// What the phone says to the server.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Said {
@@ -144,20 +167,30 @@ fn part(kind: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
     [seven(head.len()), seven(data.len()), head, data.to_vec()].concat()
 }
 
-/// A message for the phone: words, a picture, and how to show them on its screen.
-fn message(name: &str, from: &str, text: &str, picture: &Attachment, time: i64) -> Vec<u8> {
+/// A message for the phone: words, a picture, a tune, and how to show them on its screen.
+fn message(name: &str, from: &str, text: &str, files: &[Attachment], time: i64) -> Vec<u8> {
     let (high, region, shown) = if text.is_empty() {
         (260, "", "")
     } else {
         (200, "<region id=\"Text\" left=\"0\" top=\"200\" width=\"240\" height=\"60\" fit=\"scroll\"/>", "<text src=\"words.txt\" region=\"Text\"/>")
     };
+    let sounds = |f: &Attachment| f.kind.starts_with("audio/");
+    let media: Vec<String> = files
+        .iter()
+        .map(|f| if sounds(f) { format!("<audio src=\"{}\"/>", f.name) } else { format!("<img src=\"{}\" region=\"Image\"/>", f.name) })
+        .collect();
+    // A tune sets the time itself.
+    let lasts = if files.iter().any(sounds) { "" } else { " dur=\"8s\"" };
     let layout = format!(
         "<smil><head><layout><root-layout width=\"240\" height=\"260\"/><region id=\"Image\" left=\"0\" top=\"0\" width=\"240\" height=\"{high}\" fit=\"meet\"/>{region}</layout></head>\
-         <body><par dur=\"8s\"><img src=\"{}\" region=\"Image\"/>{shown}</par></body></smil>",
-        picture.name
+         <body><par{lasts}>{}{shown}</par></body></smil>",
+        media.concat()
     );
-    let kind = KINDS.iter().find(|k| k.1 == picture.kind).map_or(ended(&picture.kind), |k| vec![k.0 | 0x80]);
-    let mut parts = vec![part(&ended(LAYOUT), "layout.smil", layout.as_bytes()), part(&kind, &picture.name, &picture.data)];
+    let mut parts = vec![part(&ended(LAYOUT), "layout.smil", layout.as_bytes())];
+    for file in files {
+        let kind = KINDS.iter().find(|k| k.1 == file.kind).map_or(ended(&file.kind), |k| vec![k.0 | 0x80]);
+        parts.push(part(&kind, &file.name, &file.data));
+    }
     if !text.is_empty() {
         parts.push(part(&[3, 0x83, 0x81, UTF_8], "words.txt", text.as_bytes()));
     }
@@ -370,9 +403,9 @@ impl Server {
     }
 
     /// Take a message for the phone. Returns what a text has to tell it.
-    pub fn post(&mut self, number: u32, from: &str, text: &str, picture: &Attachment, time: i64) -> Vec<u8> {
+    pub fn post(&mut self, number: u32, from: &str, text: &str, files: &[Attachment], time: i64) -> Vec<u8> {
         let name = format!("m{number}");
-        let message = message(&name, from, text, picture, time);
+        let message = message(&name, from, text, files, time);
         let notification = notification(&name, from, message.len());
         self.waiting.insert(number, message);
         notification
@@ -442,10 +475,46 @@ mod tests {
     }
 
     #[test]
+    fn kinds_of_tunes() {
+        let track = |kind: &[u8]| [&b"\0\0\0\x20hdlr\0\0\0\0\0\0\0\0"[..], kind, &[0; 12]].concat();
+        let film = |tracks: &[Vec<u8>]| [&b"\0\0\0\x18ftypM4A \0\0\0\0"[..], &tracks.concat()].concat();
+        let (sound, video) = (track(b"soun"), track(b"vide"));
+        for (data, end) in [
+            (b"MThd\0\0\0\x06".to_vec(), "mid"),
+            (b"#!AMR\n\x3c".to_vec(), "amr"),
+            (b"RIFF\x24\0\0\0WAVEfmt ".to_vec(), "wav"),
+            (b"ID3\x04".to_vec(), "mp3"),
+            (b"\xff\xfb\x90".to_vec(), "mp3"),
+            (b"\xff\xf3\x90".to_vec(), "mp3"),
+            (b"\xff\xf1\x50".to_vec(), "aac"),
+            (film(&[sound.clone()]), "m4a"),
+        ] {
+            assert_eq!(tune(&data).map(|t| t.1), Some(end), "{data:x?}");
+            assert_eq!(picture(&data), None);
+        }
+        for data in [film(&[video.clone()]), film(&[sound, video]), film(&[]), b"\xff\xd8\xff".to_vec(), b"OggS".to_vec(), b"RIFF\0\0\0\0AVI ".to_vec(), b"\xff\xfb".to_vec(), vec![]] {
+            assert_eq!(tune(&data), None, "{data:x?}");
+        }
+    }
+
+    #[test]
+    fn layouts() {
+        let tune = Attachment { name: "b.mid".into(), kind: "audio/midi".into(), data: b"MThd".to_vec() };
+        let layout = |files: &[Attachment]| {
+            let whole = String::from_utf8_lossy(&message("m1", "1", "", files, 0)).into_owned();
+            let (from, to) = (whole.find("<body>").unwrap() + 6, whole.find("</body>").unwrap());
+            whole[from..to].to_string()
+        };
+        assert_eq!(layout(&[picture_of(b"x")]), "<par dur=\"8s\"><img src=\"a.jpg\" region=\"Image\"/></par>");
+        assert_eq!(layout(&[tune.clone()]), "<par><audio src=\"b.mid\"/></par>");
+        assert_eq!(layout(&[picture_of(b"x"), tune]), "<par><img src=\"a.jpg\" region=\"Image\"/><audio src=\"b.mid\"/></par>");
+    }
+
+    #[test]
     fn a_message_for_the_phone() {
         let mut server = Server::default();
         let large = vec![7; 70_000];
-        let told = server.post(12, "+1 (555) 123", "Hé", &picture_of(&large), 1_798_500_000);
+        let told = server.post(12, "+1 (555) 123", "Hé", &[picture_of(&large)], 1_798_500_000);
         assert!(told.windows(33).any(|w| w == b"\x83http://mmsc.cingular.com/m12\0".as_slice()) || told.ends_with(b"\x83http://mmsc.cingular.com/m12\0"));
         assert!(told.windows(17).any(|w| w == b"+1555123/TYPE=PLMN".get(..17).unwrap()));
         let whole = server.fetch("/m12").unwrap();
@@ -464,7 +533,7 @@ mod tests {
             server.hear(b"\x8c\x85\x98m12\0\x8d\x92");
         }
         assert!(server.settled == [(12, true)] && !server.waits(12));
-        server.post(13, "Weather", "", &picture_of(b"x"), 0);
+        server.post(13, "Weather", "", &[picture_of(b"x")], 0);
         server.hear(b"\x8c\x83\x98m13\0\x8d\x92\x95\x82");
         assert_eq!(server.settled[1], (13, false));
     }

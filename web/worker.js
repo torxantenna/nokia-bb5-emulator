@@ -419,18 +419,21 @@ const actions = {
     const bytes = new TextEncoder().encode(number);
     wasm.ring(pass(bytes), bytes.length);
   },
-  text({ from, words, picture }) {
+  text({ from, words, files }) {
     const [who, what] = [from, words].map(part => new TextEncoder().encode(part));
-    const sent = picture
-      ? wasm.text_picture(pass(who), who.length, pass(what), what.length, pass(new Uint8Array(picture)), picture.byteLength, clock())
-      : wasm.text(pass(who), who.length, pass(what), what.length, clock());
+    for (const { name, bytes } of files) {
+      const title = new TextEncoder().encode(name);
+      wasm.text_enclose(pass(title), title.length, pass(new Uint8Array(bytes)), bytes.byteLength);
+    }
+    const sent = wasm.text(pass(who), who.length, pass(what), what.length, clock());
     postMessage({ type: 'texted', problem: sent ? '' : text() });
   },
   // A file of a text, under the name that the page has for it.
   'text-file'({ id, place, key }) {
     const kind = wasm.text_file(id, place);
-    // Only what is a picture by its contents is shown as one.
-    const type = ['', 'application/octet-stream', 'image/jpeg', 'image/png', 'image/gif'][kind];
+    // Only what is a picture or tune by its contents is shown as one.
+    const type = ['', 'application/octet-stream', 'image/jpeg', 'image/png', 'image/gif',
+      'audio/midi', 'audio/amr', 'audio/wav', 'audio/mpeg', 'audio/aac', 'audio/mp4'][kind];
     if (kind) postMessage({ type: 'text-file', key, file: new Blob([output().slice()], { type }) });
   },
   'clear-texts': () => wasm.clear_texts(),

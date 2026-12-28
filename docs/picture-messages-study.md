@@ -70,3 +70,7 @@ Picture messages are part of the emulator now, as recommended. New findings, on 
   a minute after it is on again. The server keeps it until then, also in a saved phone.
 - **Audio messages** that the phone records leave it as AMR files (03.43). Videos and delivery reports are still not tried.
 - **A message sent while the phone starts** waits, as texts do (03.43).
+- **Tunes and sounds to the phone:** MIDI, MP3, AMR, AAC, M4A and WAV all play, alone or with a picture, when **Play** is pressed. Saved from the message, a MIDI tune
+  became the ringtone and was heard at the next call (03.43).
+- **The phone's own limit** is 600 KB: it took a message of 613,285 bytes, and refused one of 621,509 (03.43) and of 819,709 (both). It does not look at the size
+  it is told beforehand. It fetches as much as it can hold, for five minutes, and then says "Unable to receive message. Message too large."

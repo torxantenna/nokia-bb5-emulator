@@ -10,14 +10,32 @@ use std::collections::VecDeque;
 /// Texts in the conversation, and on their way to the phone.
 const KEPT: usize = 100;
 const WAITING: usize = 20;
-/// The largest picture for the phone, and the most of files in the conversation.
+/// The largest picture for the phone, the most in one message, and the most of files in the conversation.
 const PICTURE: usize = 300 << 10;
+const MESSAGE: usize = 600 << 10;
+/// What a message has besides its files and words, at most.
+const AROUND: usize = 1 << 10;
 const FILES: usize = 8 << 20;
-/// The longest words with a picture.
+/// The longest words with files.
 const WORDS: usize = 1000;
+/// The longest name of a tune, without its end.
+const TUNE: usize = 40;
 /// Longest number and network name.
 const DIGITS: usize = 20;
 const NAME: usize = 20;
+
+/// How many seconds the phone takes to fetch so many bytes, about.
+pub fn fetching(size: usize) -> usize {
+    size / 1950 + 2
+}
+
+/// The name of a tune in a message, which the phone offers when it saves it: letters that need no signs of their own.
+fn tune_name(name: &str, end: &str) -> String {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let stem: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || "-_".contains(c) { c } else { '_' }).take(TUNE).collect();
+    let stem = stem.trim_matches('_');
+    format!("{}.{end}", if stem.is_empty() { "tune" } else { stem })
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug, Default)]
 #[repr(u8)]
@@ -181,27 +199,45 @@ impl Network {
         Ok(())
     }
 
-    /// Send the phone a picture message, like a text. The picture is a JPEG, PNG or GIF file.
-    pub fn picture(&mut self, from: &str, words: &str, picture: Vec<u8>, time: i64) -> Result<(), &'static str> {
+    /// Send the phone a multimedia message, like a text. The files, with their names, are a picture (JPEG, PNG or GIF),
+    /// a tune (MIDI, MP3, AMR, AAC, M4A or WAV), or one of each.
+    pub fn message(&mut self, from: &str, words: &str, files: Vec<(String, Vec<u8>)>, time: i64) -> Result<(), &'static str> {
         if self.texts.iter().filter(|t| t.fate == Fate::Waiting).count() >= WAITING {
             return Err("Too many texts are waiting for the phone.");
         }
-        let kind = mms::picture(&picture).ok_or("Only JPEG, PNG and GIF pictures can go to the phone.")?;
-        if picture.len() > PICTURE {
-            return Err("The picture is too large for the phone.");
+        let (mut pictures, mut tunes) = (Vec::new(), Vec::new());
+        for (name, data) in files {
+            if let Some(kind) = mms::picture(&data) {
+                if data.len() > PICTURE {
+                    return Err("The picture is too large for the phone.");
+                }
+                let name = format!("picture.{}", if kind == "image/jpeg" { "jpg" } else { &kind[6..] });
+                pictures.push(Attachment { name, kind: kind.into(), data });
+            } else if let Some((kind, end)) = mms::tune(&data) {
+                tunes.push(Attachment { name: tune_name(&name, end), kind: kind.into(), data });
+            } else {
+                return Err("Only pictures (JPEG, PNG, GIF) and tunes (MIDI, MP3, AMR, AAC, M4A, WAV) can go to the phone.");
+            }
         }
+        if pictures.len() > 1 || tunes.len() > 1 || pictures.len() + tunes.len() == 0 {
+            return Err("A message has one picture, one tune, or one of each.");
+        }
+        pictures.append(&mut tunes);
+        let files = pictures;
         let words = clean(words);
         let words = words.trim();
         if words.chars().count() > WORDS {
-            return Err("The words are too many for a picture message.");
+            return Err("The words are too many for a message with files.");
+        }
+        if files.iter().map(|f| f.data.len()).sum::<usize>() + words.len() + AROUND > MESSAGE {
+            return Err("Too large: a message to the phone has room for 600 KB. Larger files can go on its memory card.");
         }
         let id = self.last + 1;
-        let file = Attachment { name: format!("picture.{}", if kind == "image/jpeg" { "jpg" } else { &kind[6..] }), kind: kind.into(), data: picture };
         // Whether the sender is good shows before anything is kept.
         text::push(from, &[0], time, 0)?;
-        let told = self.gsm.packet.net.web.messages.post(id, from, words, &file, time);
+        let told = self.gsm.packet.net.web.messages.post(id, from, words, &files, time);
         text::push(from, &told, time, id as u8)?.into_iter().for_each(|p| self.gsm.text(id, p));
-        self.keep(Text { who: clean(from.trim()), words: words.into(), time, files: vec![file], ..Text::default() });
+        self.keep(Text { who: clean(from.trim()), words: words.into(), time, files, ..Text::default() });
         Ok(())
     }
 
@@ -365,9 +401,10 @@ mod tests {
     fn pictures_in_the_conversation() {
         let mut n = Network::default();
         let jpeg = |size| [&b"\xff\xd8\xff"[..], &vec![1; size]].concat();
-        n.picture("555", "Look", jpeg(10), 5).unwrap();
+        let of = |data: Vec<u8>| vec![(String::new(), data)];
+        n.message("555", "Look", of(jpeg(10)), 5).unwrap();
         for (from, picture) in [("", jpeg(1)), ("555", b"text".to_vec()), ("555", jpeg(PICTURE))] {
-            assert!(n.picture(from, "", picture, 5).is_err());
+            assert!(n.message(from, "", of(picture), 5).is_err());
         }
         assert_eq!(n.texts().len(), 1);
         // The phone knows of it, and has it later.
@@ -382,7 +419,7 @@ mod tests {
         n.collect();
         assert_eq!((n.texts()[0].fate, n.texts()[0].files[0].data.len()), (Fate::Delivered, 13));
         // One that the phone does not even hear of.
-        n.picture("555", "", jpeg(10), 5).unwrap();
+        n.message("555", "", of(jpeg(10)), 5).unwrap();
         n.gsm.texts.settled = vec![(2, false)];
         n.collect();
         assert!(n.texts()[1].fate == Fate::Lost && !n.gsm.packet.net.web.messages.waits(2));
@@ -395,6 +432,24 @@ mod tests {
         let sizes: Vec<usize> = n.texts().iter().map(|t| t.files[0].data.len() >> 20).collect();
         assert_eq!(sizes, [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
         assert_eq!((&n.texts()[5].who[..], &n.texts()[5].words[..], n.texts()[5].sent), ("1, 2", "S\nW", true));
+    }
+
+    #[test]
+    fn tunes_in_the_conversation() {
+        let mut n = Network::default();
+        let file = |name: &str, start: &[u8], size| (name.to_string(), [start, &vec![0; size]].concat());
+        let (picture, tune) = (file("p", b"\xff\xd8\xff", 9), file("../My s\u{f6}ng.wav", b"MThd", 9));
+        n.message("555", "", vec![tune.clone(), picture.clone()], 0).unwrap();
+        let names: Vec<&str> = n.texts()[0].files.iter().map(|f| &f.name[..]).collect();
+        assert_eq!(names, ["picture.jpg", "My_s_ng.mid"]);
+        let mut refused = |files| n.message("555", "", files, 0).unwrap_err();
+        for files in [vec![], vec![tune.clone(), tune.clone()], vec![picture.clone(), picture.clone()], vec![picture.clone(), tune, picture]] {
+            assert!(refused(files).starts_with("A message has"));
+        }
+        assert!(refused(vec![file("a", b"ID3", 599 << 10)]).starts_with("Too large"));
+        assert!(refused(vec![file("a", b"\0\0\0\x18ftyp3gp4", 9)]).starts_with("Only"));
+        n.message("555", "", vec![file("\u{f6}", b"ID3", 598 << 10)], 0).unwrap();
+        assert_eq!(n.texts()[1].files[0].name, "tune.mp3");
     }
 
     #[test]

@@ -98,8 +98,9 @@ the number given with --caller or else from a withheld one. No call ever leaves 
 
 Texts from the phone appear in the terminal this was started from. To text the phone, type there:
 text 5551234 Words, or with a name in quotes: text \"My Bank\" Words. For a picture message, type:
-picture 5551234 photo.jpg Words. Pictures from the phone are saved in the folder given with --pictures.
-Without it, the terminal says how to save them.
+picture 5551234 photo.jpg Words. For a tune, type tune 5551234 song.mp3 Words, and for both in one
+message, card 5551234 photo.jpg song.mp3 Words. Files from the phone are saved in the folder given with
+--pictures. Without it, the terminal says how to save them.
 
 The phone's WEB key opens a start page. With --share, the files in a folder are a website there, at
 http://files/: an index.html if there is one, or else a list.

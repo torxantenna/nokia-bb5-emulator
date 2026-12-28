@@ -12,7 +12,7 @@ const keyboard = {
   PageDown: 'volume-down', f: 'fold',
 };
 
-// The texts and picture messages, and their files as the page can show or save them.
+// The texts, and their files as the page can show or save them.
 let conversation = [];
 const files = new Map();
 function showFile({ name, size: bytes, key }) {
@@ -21,6 +21,10 @@ function showFile({ name, size: bytes, key }) {
   if (!file) return figure;
   const link = document.createElement('a');
   if (file.shown) figure.append(Object.assign(document.createElement('img'), { src: file.url, alt: name, onload: toLast }));
+  // Browsers play some kinds of tunes.
+  if (file.type.startsWith('audio/') && document.createElement('audio').canPlayType(file.type)) {
+    figure.append(Object.assign(document.createElement('audio'), { src: file.url, controls: true, preload: 'metadata', title: name }));
+  }
   Object.assign(link, { href: file.url, download: name, textContent: `Save ${name} (${size(bytes)})` });
   figure.append(link);
   return figure;
@@ -119,7 +123,7 @@ const handle = {
   },
   'text-file'({ key, file }) {
     if (!files.has(key)) return;
-    files.set(key, { url: URL.createObjectURL(file), shown: file.type.startsWith('image/') });
+    files.set(key, { url: URL.createObjectURL(file), type: file.type, shown: file.type.startsWith('image/') });
     showTexts();
   },
   texts({ texts }) {
@@ -147,6 +151,7 @@ const handle = {
     if (problem) return;
     $('text-words').value = '';
     attach(null);
+    attachTune(null);
   },
   state: ({ message }) => say(message || 'The phone is on.'),
   note: ({ message }) => say(message),
@@ -425,18 +430,32 @@ $('ring').onsubmit = event => {
 };
 $('text').onsubmit = event => {
   event.preventDefault();
-  send('text', { from: $('text-from').value, words: $('text-words').value, picture: attached });
+  send('text', { from: $('text-from').value, words: $('text-words').value, files: [attached, tune].filter(Boolean) });
 };
 // A picture for the phone, whose screen has 240x320 dots and which gets about 2 KB a second.
-let attached = null;
+let attached = null, tune = null;
+const ROOM = 600 << 10;
+function attachedChanged() {
+  const bytes = [attached, tune].reduce((sum, file) => sum + (file?.bytes.byteLength ?? 0), 0), seconds = bytes / 1950 + 10;
+  $('text-words').required = !bytes;
+  $('text-problem').hidden = true;
+  $('text-takes').hidden = !bytes;
+  $('text-takes').textContent = `The phone needs about ${seconds < 90 ? `${Math.ceil(seconds / 10) * 10} seconds` : `${Math.round(seconds / 60)} minutes`} to fetch this.`;
+}
+function attachTune(file, bytes) {
+  tune = file && { name: file.name, bytes };
+  $('text-tune-attached').hidden = !file;
+  $('text-tune-attached').firstElementChild.textContent = file ? `${file.name} (${size(file.size)})` : '';
+  attachedChanged();
+}
 function attach(blob, bytes = null) {
   const [image] = $('text-attached').children;
   if (image.src) URL.revokeObjectURL(image.src);
-  attached = bytes;
+  attached = bytes && { name: '', bytes };
   if (blob) image.src = URL.createObjectURL(blob);
   else image.removeAttribute('src');
   $('text-attached').hidden = !blob;
-  $('text-words').required = !blob;
+  attachedChanged();
 }
 async function fit(file) {
   const picture = await createImageBitmap(file);
@@ -469,6 +488,14 @@ $('text-picture').onchange = async ({ target }) => {
   }
 };
 $('text-attached').lastElementChild.onclick = () => attach(null);
+$('text-tune').onchange = async ({ target }) => {
+  const [file] = target.files;
+  target.value = '';
+  if (!file) return;
+  if (file.size > ROOM) say(`${file.name} is too large: a message to the phone has room for 600 KB. Larger files can go on its memory card.`);
+  else attachTune(file, await file.arrayBuffer());
+};
+$('text-tune-attached').lastElementChild.onclick = () => attachTune(null);
 $('clear-texts').onclick = () => send('clear-texts');
 $('answer').onclick = () => send('far-end', { what: 1 });
 $('busy').onclick = () => send('far-end', { what: 2 });
