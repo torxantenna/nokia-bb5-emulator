@@ -76,7 +76,7 @@ big-endian. "Block kind" is 0x40 synchronisation, 0x50 broadcast (BCCH), 0x60 pa
 | 0x86 ready for a block | `kind 0`. The phone answers with 0x1b |
 | 0x83 strength of the cell | Bytes 12 and 13 in dBm. The phone averages five; without it there are no bars |
 
-About 20 more messages from the DSP have a place in the firmware's code and were not needed. Neighbouring cells, handover, packet data, ciphering and
+About 20 more messages from the DSP have a place in the firmware's code and were not needed. Neighbouring cells, handover, packet data (since then in the [internet study](internet-study.md)), ciphering and
 everything of 3G were not looked at.
 
 ## Recommendation
