@@ -6,9 +6,9 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
 card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts and calls without speech,
-the web browser with a start page and files of yours, and saving the phone.
+the web browser with a start page, files of yours and, on the desktop, real websites in a simple form, and saving the phone.
 
-**Does not:** real websites, picture messages, speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
+**Does not:** picture messages, speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -71,11 +71,12 @@ by itself.
 
 The phone's own browser goes online through the made-up network, with the phone's own packet data, TCP/IP and HTTP. Press its
 **WEB** key for a start page. From there it opens files of yours, as a small website at `http://files/`: pages, GIF, PNG and JPEG pictures.
-Real websites are not reachable: nothing leaves the emulator.
+Nothing leaves the emulator, unless you switch on [real websites](#real-websites).
 
 | | Browser, panel "Internet" | Desktop |
 |---|---|---|
 | Your files | **Add files** or **Add a folder**; kept until you close the page | `--share FOLDER`; the phone sees changes to the files at once |
+| Real websites | No | Ctrl+W, or start with `--internet` |
 
 An `index.html` is shown if there is one, otherwise a list. Hidden files, links to other places and anything outside the folder are not
 shown. To type an address, use the box on the start page or the browser's Options, Go to.
@@ -83,6 +84,32 @@ shown. To type an address, use the box on the start page or the browser's Option
 Like the network of its time, it is slow: about 2 KB a second, so a page of 20 KB takes about 15 seconds. Pages of 100 KB open too, after
 about two minutes; keep them short. A call or text during a download makes it wait, then it goes on.
 With `--osmocom` there is no internet.
+
+### Real websites
+
+On the desktop, Ctrl+W lets the phone open real websites, and stops it again. The window's title says "real internet" while it may.
+Then type an address without `https://`, such as `example.com`; one with it is refused, as the phone's old encryption does not
+work with today's sites.
+
+The phone cannot read modern pages, so the emulator fetches them, over `https` where a site has it, and makes them simple: text, headings,
+links, forms with fields and buttons, and small pictures. Long pages come in parts; **Next** at the end opens the following one. Scripts do not
+run, so sites that are programs rather than pages stay empty. Pages made for phones like this one are left as they are.
+Java programs can go online too, after the phone has asked you; they get everything unchanged.
+
+Before you switch it on:
+
+- **The phone then really goes online**, from your computer and with its internet address. Sites see that, and the name `bb5-gateway`, but nothing
+  else about you or your computer.
+- **The emulator sees everything you type into pages**, and hands it on encrypted only if the site has `https`. Do not use passwords there.
+- Addresses on your computer and your home network are refused, so that a website cannot use the phone to reach your router.
+- The emulator keeps the last few pages in its memory for their next parts, and writes none to the disk. What the phone itself remembers of
+  them is in a saved phone.
+
+Tried so far with example.com, Wikipedia, PyPI, docs.rs, the Rust book and the RFC Editor. To see how the phone would get a page, without the phone:
+
+```bash
+cargo run --release -p bb5-gateway --example page -- example.com
+```
 
 ## Several phones, with Osmocom
 
@@ -257,6 +284,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 | `crates/bb5-card` | Files on the memory card |
 | `crates/bb5-photo` | Reads pictures for the camera |
 | `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, made-up GSM network with packet data, start page, keys, saved state |
+| `crates/bb5-gateway` | Fetches real websites and makes them simple, for the desktop and `bb5` |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [feature ideas](docs/ROADMAP.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
 | `tools/midlet` | A Java test program for the phone |

@@ -84,7 +84,7 @@ over its blocks is in the [radio study](radio-study.md).
 | Missing or made up | Effect |
 |---|---|
 | Speech | Calls are silent, and stay so. The DSP's own program handles speech, which never reaches the main program; anything we played would be our invention. See the [study](speech-study.md) |
-| Real websites | The phone reaches only our start page and files of yours. A gateway to real ones is planned, see the [study](internet-study.md) |
+| Real websites | On the desktop only, and in a simple form: no scripts, styles, films or SVG pictures. The browser version reaches only our start page and files of yours, as a web page may not read other sites |
 | Secure pages (`https`) | Refused. The phone's own encryption is from its time |
 | Picture messages, email, instant messages, the shops | They have nothing to connect to |
 | Fast packet data | One timeslot, about 2 KB a second. A real network gave the phone up to four, and EDGE; ours offers neither |
@@ -160,7 +160,7 @@ keeps a record that is still there after a restart.
 | Length of `Manager.playTone` | Right up to 2.55 s; longer tones start again from zero. The firmware counts them in 10 ms steps and seems to keep one byte; whether a real phone does the same is unknown |
 | Speed of a real phone | The test program, which redraws its whole screen each time, reaches 48 pictures a second. A real phone's processor runs at 224 MHz and we count 96 million instructions a second, so heavy games may be slower here, or not: nothing was compared |
 | Jazelle, the processor's own Java mode | Reported as absent; the firmware then interprets programs in software |
-| Internet | Programs were not tried with it. They can reach only the start page and files of yours |
+| Internet | A test program fetched a page over HTTP. Secure connections (`https`), sockets and downloading programs with the phone's browser were not tried |
 
 ## Not tested
 
