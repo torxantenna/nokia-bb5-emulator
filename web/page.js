@@ -45,7 +45,7 @@ const handle = {
   },
   empty: () => say('Open a zip with RM-289 firmware to start.'),
   started({ version, continued, note }) {
-    $('tools').hidden = $('battery').hidden = $('network').hidden = $('camera').hidden = $('microphone').hidden = $('card').hidden = $('sim').hidden = false;
+    $('tools').hidden = $('battery').hidden = $('network').hidden = $('internet').hidden = $('camera').hidden = $('microphone').hidden = $('card').hidden = $('sim').hidden = false;
     say(`${note} Firmware ${version}. ${continued ? 'Continued from your saved phone.' : 'Switched on as a new phone; it is ready in about 45 seconds.'}`.trim());
   },
   picture({ display, pixels }) {
@@ -143,6 +143,18 @@ const handle = {
       return row;
     }));
   },
+  shared({ files }) {
+    const lines = files.trimEnd().split('\n').filter(Boolean);
+    $('internet-state').textContent = lines.length ? "Press the phone's WEB key, then choose Your files." : "Press the phone's WEB key for its start page.";
+    $('shared').hidden = $('unshare').hidden = !lines.length;
+    $('shared').replaceChildren(...lines.map(line => {
+      const [bytes, path] = line.split('\t');
+      const row = document.createElement('li'), name = document.createElement('span');
+      name.textContent = path;
+      row.append(name, ` ${size(bytes)}`);
+      return row;
+    }));
+  },
   sim({ place, lines }) {
     const contacts = lines ? lines.trimEnd().split('\n').map(line => line.split('\t')) : [];
     contacts.sort((a, b) => a[1].localeCompare(b[1]));
@@ -204,6 +216,19 @@ $('add-files').onchange = async ({ target }) => {
     say(`The files could not be read: ${error.message}`);
   }
 };
+$('share-files').onchange = $('share-folder').onchange = async ({ target }) => {
+  // Without the name of the chosen folder, and without hidden files.
+  const path = file => file.webkitRelativePath.split('/').slice(1).join('/') || file.name;
+  const chosen = [...target.files].filter(file => !path(file).split('/').some(part => part.startsWith('.')));
+  target.value = '';
+  try {
+    const files = await Promise.all(chosen.map(async file => ({ path: path(file), bytes: await file.arrayBuffer() })));
+    send('share', { files }, files.map(file => file.bytes));
+  } catch (error) {
+    say(`The files could not be read: ${error.message}`);
+  }
+};
+$('unshare').onclick = () => send('unshare');
 // What the phone's camera sees. The view is as high and wide as the sensor, or in the same shape.
 let webcam = null, looking = false, arrived = true;
 function show(source, wide, high, width) {

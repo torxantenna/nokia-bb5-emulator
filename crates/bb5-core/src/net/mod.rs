@@ -294,7 +294,7 @@ mod tests {
         fn new(loses: u32) -> Far {
             let mut net = Net::default();
             let large: Vec<u8> = (0..50_000u32).map(|i| (i * i >> 5) as u8).collect();
-            net.web.files = Some(Box::new(Basket([("large.bin".into(), large), ("small.txt".into(), b"small".to_vec())].into())));
+            net.web.files = Some(Box::new(Basket([("large.bin".into(), large.into()), ("small.txt".into(), b"small"[..].into())].into())));
             Far { net, now: 0, chance: 1, loses, next: 0, number: 100, early: BTreeMap::new(), got: vec![], ended: false, said: vec![], said_at: 0 }
         }
 

@@ -5,10 +5,10 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
-card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts and calls without speech, and
-saving the phone.
+card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts and calls without speech,
+the web browser with a start page and files of yours, and saving the phone.
 
-**Does not:** internet, picture messages, speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
+**Does not:** real websites, picture messages, speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
 ROM are replaced by stand-ins. [docs/MISSING.md](docs/MISSING.md) lists what we lack and what would help.
 
 You need your own firmware: a zip with the RM-289 update files. It is not part of this repository, must not be added to
@@ -66,6 +66,23 @@ they wait until the phone is ready. The browser keeps the last 100 texts with th
 On the desktop the window's title shows the call, and that a text came. The terminal is the one the program was started from. Without a SIM card there is no network. While there is one, the first
 press of a menu key at the idle screen only hides the network's name and the date; the second one acts. The firmware does this
 by itself.
+
+## Internet
+
+The phone's own browser goes online through the made-up network, with the phone's own packet data, TCP/IP and HTTP. Press its
+**WEB** key for a start page. From there it opens files of yours, as a small website at `http://files/`: pages, GIF, PNG and JPEG pictures.
+Real websites are not reachable: nothing leaves the emulator.
+
+| | Browser, panel "Internet" | Desktop |
+|---|---|---|
+| Your files | **Add files** or **Add a folder**; kept until you close the page | `--share FOLDER`; the phone sees changes to the files at once |
+
+An `index.html` is shown if there is one, otherwise a list. Hidden files, links to other places and anything outside the folder are not
+shown. To type an address, use the box on the start page or the browser's Options, Go to.
+
+Like the network of its time, it is slow: about 2 KB a second, so a page of 20 KB takes about 15 seconds. Pages of 100 KB open too, after
+about two minutes; keep them short. A call or text during a download makes it wait, then it goes on.
+With `--osmocom` there is no internet.
 
 ## Several phones, with Osmocom
 
@@ -239,7 +256,7 @@ cargo run --release -p bb5-cli -- run firmware.zip --clock "2026-12-25 14:30" --
 | `crates/bb5-fw` | Firmware files, flash image |
 | `crates/bb5-card` | Files on the memory card |
 | `crates/bb5-photo` | Reads pictures for the camera |
-| `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, made-up GSM network, keys, saved state |
+| `crates/bb5-core` | CPU, devices, camera, SIM card, DSP stand-in, made-up GSM network with packet data, start page, keys, saved state |
 | `crates/bb5-cli`, `bb5-desktop`, `bb5-web` | Front ends; the page is in `web` |
 | `docs` | [Missing pieces](docs/MISSING.md), [feature ideas](docs/ROADMAP.md), [memory map](docs/memory-map.md), [PM records](docs/pm-fields.md), [start-up](docs/boot-log.md) |
 | `tools/midlet` | A Java test program for the phone |
@@ -257,7 +274,7 @@ BB5_FIRMWARE=/path/to/firmware.zip tools/check.sh
 | `crates/*/src` | Unit tests of the devices, the SIM card, the network and so on |
 | `bb5-core/tests/cpu_vectors.rs` | 7,000 single instructions, compared with Unicorn's results |
 | `bb5-core/tests/cpu_programs.rs` | 8,000 random programs that branch, fault, and change their own code and mappings |
-| `bb5-core/tests/firmware` | The real firmware used by pressing keys: start, calls, texts, contacts, pictures, music, camera, voice recorder, Java, battery. All but one with both versions |
+| `bb5-core/tests/firmware` | The real firmware used by pressing keys: start, calls, texts, web pages, contacts, pictures, music, camera, voice recorder, Java, battery. All but one with both versions |
 | `bb5-cli/tests` | The commands of `bb5` |
 | `web/test.js` | The page in Chromium: the same steps as a native run, then all of its controls |
 | `bb5-core/tests/osmocom.rs` | Two phones on Osmocom's network. Not part of the command's work unless that network runs; it needs an otherwise idle computer |

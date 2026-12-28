@@ -45,6 +45,7 @@ use bb5_core::controls::{Key, CONTROLS};
 use bb5_core::frontend::{describe, local_time, restart_with, resume, switch_on, Line, Pace, Slots};
 #[cfg(target_os = "linux")]
 use bb5_core::osmocom::{attach, Osmocom};
+use bb5_core::net::files::Folder;
 use bb5_core::microphone::Clip;
 use bb5_core::network::Settings;
 use bb5_core::sim::Sim;
@@ -69,7 +70,7 @@ use winit::window::{Window, WindowId};
 const USAGE: &str = "usage: bb5-desktop [FIRMWARE.zip] [--new] [--card FILE] [--sim FILE | --no-sim]
                    [--camera PICTURE] [--microphone FILE.wav] 
                    [--network NAME[:STRENGTH] | --network none] [--caller NUMBER]
-                   [--phone NAME] [--osmocom]
+                   [--share FOLDER] [--phone NAME] [--osmocom]
 
 Without a firmware file, drop one on the window. The phone is saved next to it as FIRMWARE.phone
 when the window closes, and continues from there. --new ignores a saved phone and replaces it.
@@ -95,6 +96,9 @@ the number given with --caller or else from a withheld one. No call ever leaves 
 
 Texts from the phone appear in the terminal this was started from. To text the phone, type there:
 text 5551234 Words, or with a name in quotes: text \"My Bank\" Words.
+
+The phone's WEB key opens a start page. With --share, the files in a folder are a website there, at
+http://files/: an index.html if there is one, or else a list. Nothing goes out to the real internet.
 
 --phone gives the phone a name, for several phones with the same firmware. Each has a window, a SIM card
 with a subscriber number of its own, and files of its own: FIRMWARE.NAME.phone, .sim and .card.
@@ -145,6 +149,8 @@ struct Wishes {
     microphone: Option<PathBuf>,
     network: Option<Settings>,
     osmocom: bool,
+    /// The folder that the phone sees as a website.
+    share: Option<PathBuf>,
     /// The phone's name, for one of several.
     name: Option<String>,
 }
@@ -241,6 +247,9 @@ impl Phone {
         }
         if let Some(settings) = wishes.network {
             machine.soc.with_network(|n, _| n.set(settings));
+        }
+        if let Some(folder) = &wishes.share {
+            machine.soc.dsp.network.gsm.packet.net.web.files = Some(Box::new(Folder::open(folder)?));
         }
         if osmocom.is_some() {
             attach(&mut machine);
@@ -428,7 +437,7 @@ impl App {
         let camera = self.wishes.camera.take();
         let microphone = self.wishes.microphone.take();
         // The cards were for the first firmware only.
-        let next = Wishes { osmocom: self.wishes.osmocom, name: self.wishes.name.clone(), ..Default::default() };
+        let next = Wishes { osmocom: self.wishes.osmocom, share: self.wishes.share.clone(), name: self.wishes.name.clone(), ..Default::default() };
         match Phone::open(firmware, new, std::mem::replace(&mut self.wishes, next)) {
             Ok((phone, note)) => {
                 self.teller = terminal::Teller::new(&phone.machine.soc.dsp.network);
@@ -818,11 +827,12 @@ fn main() {
                     std::process::exit(1);
                 }
             },
-            Some(what @ ("--card" | "--sim" | "--camera" | "--microphone")) => {
+            Some(what @ ("--card" | "--sim" | "--camera" | "--microphone" | "--share")) => {
                 let to = match what {
                     "--sim" => &mut wishes.sim,
                     "--card" => &mut wishes.card,
                     "--microphone" => &mut wishes.microphone,
+                    "--share" => &mut wishes.share,
                     _ => &mut wishes.camera,
                 };
                 *to = args.next().map(PathBuf::from);
@@ -851,6 +861,10 @@ fn main() {
             }
             _ => open = Some(PathBuf::from(arg)),
         }
+    }
+    if wishes.osmocom && wishes.share.is_some() {
+        eprintln!("bb5-desktop: --share needs the made-up network, not --osmocom.");
+        std::process::exit(1);
     }
     let mut app = App {
         open,

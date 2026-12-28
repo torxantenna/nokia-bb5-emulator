@@ -46,11 +46,13 @@ pub struct Answer {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// It explains to a person what went wrong. The phone's browser shows only pages without an error code.
+    explains: bool,
 }
 
 impl Answer {
     pub fn new(status: u16, kind: &str, body: Vec<u8>) -> Answer {
-        Answer { status, headers: vec![("Content-Type".into(), kind.into())], body }
+        Answer { status, headers: vec![("Content-Type".into(), kind.into())], body, explains: false }
     }
 
     /// A page of our own, from its title and what it says, in XHTML.
@@ -64,17 +66,22 @@ impl Answer {
     }
 
     fn sorry(status: u16, title: &str, words: &str) -> Answer {
-        Answer::page(status, title, &format!("<p>{}</p><p><a href=\"http://{HOME}/\">Start page</a></p>", escape(words)))
+        let page = Answer::page(status, title, &format!("<p>{}</p><p><a href=\"http://{HOME}/\">Start page</a></p>", escape(words)));
+        Answer { explains: true, ..page }
     }
 
     fn moved(to: &str) -> Answer {
         let mut answer = Answer::sorry(302, "Elsewhere", to);
+        answer.explains = false;
         answer.headers.push(("Location".into(), to.into()));
         answer
     }
 
     fn bytes(&self, request: &Request) -> Vec<u8> {
-        let mut head = format!("HTTP/1.1 {} {}\r\n", self.status, if self.status < 400 { "OK" } else { "Error" });
+        // Pictures, programs and tunnels need the code.
+        let page = request.method != "CONNECT" && request.header("Accept").is_some_and(|a| a.contains("text/html"));
+        let status = if self.explains && page { 200 } else { self.status };
+        let mut head = format!("HTTP/1.1 {status} {}\r\n", if status < 400 { "OK" } else { "Error" });
         let stay = if request.stay { "Keep-Alive" } else { "close" };
         let ours = [("Content-Length", &self.body.len().to_string()[..]), ("Connection", stay), ("Proxy-Connection", stay)];
         for (name, value) in self.headers.iter().map(|(n, v)| (&n[..], &v[..])).chain(ours) {
@@ -336,12 +343,18 @@ mod tests {
         assert!(ask(&mut web, "http://emulator/go?to=+https%3A%2F%2FExample.com+").1.contains("Location: http://Example.com/\r\n"));
         assert_eq!(ask(&mut web, "http://emulator/go?to=a%0d%0ab").0, 400);
         assert_eq!(ask(&mut web, "http://files/").0, 404);
+        // The browser asks for pages like this.
+        for (method, status) in [("GET", "200"), ("CONNECT", "403")] {
+            let mut input = format!("{method} example.com:443 HTTP/1.1\r\nAccept: text/vnd.wap.wml, text/html, */*\r\n\r\n").into_bytes();
+            web.read(&mut input);
+            assert_eq!(&web.ready().pop().unwrap().1[9..12], status.as_bytes());
+        }
     }
 
     #[test]
     fn files_and_nothing_else() {
         let files = [("a b&.txt", "one"), ("site/index.html", "two"), ("secret/../x", "no")];
-        let mut web = Web { files: Some(Box::new(Basket(files.map(|(n, d)| (n.into(), d.into())).into()))), ..Default::default() };
+        let mut web = Web { files: Some(Box::new(Basket(files.map(|(n, d)| (n.into(), d.as_bytes().into())).into()))), ..Default::default() };
         assert!(ask(&mut web, "http://files/").1.contains("<a href=\"a%20b%26.txt\">a b&amp;.txt</a>"));
         assert!(ask(&mut web, "http://FILES:80/a%20b%26.txt").1.ends_with("\r\n\r\none"));
         assert!(ask(&mut web, "http://files/site").1.contains("Location: http://files/site/\r\n"));

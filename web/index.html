@@ -64,6 +64,17 @@
       <div class="buttons"><button id="network-on"></button></div>
       <p class="small">A made-up network inside this page. Dial any number on the phone and you decide here what happens at the other end. Texts from the phone always arrive, here above. No call or text ever leaves this page, not even to an emergency number, and there is no speech. The phone shows a new name after about three seconds without coverage.</p>
     </div>
+    <div id="internet" hidden>
+      <h2>Internet</h2>
+      <p id="internet-state">Press the phone's WEB key for its start page.</p>
+      <ul id="shared" hidden></ul>
+      <div class="buttons">
+        <label class="open">Add files<input id="share-files" type="file" multiple></label>
+        <label class="open">Add a folder<input id="share-folder" type="file" webkitdirectory></label>
+        <button id="unshare" hidden>Remove all</button>
+      </div>
+      <p class="small">The phone's browser opens these files at http://files/: pages and pictures. An index.html is shown first. They stay in this page and are forgotten when you close it. The phone reaches no real website here.</p>
+    </div>
     <div id="camera" hidden>
       <h2>Camera</h2>
       <p id="camera-state">The phone's camera sees a drawn landscape.</p>

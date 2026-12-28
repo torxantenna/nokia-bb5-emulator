@@ -37,10 +37,11 @@ dl { margin: 0; }
 dl div { display: grid; grid-template-columns: 8em 1fr; padding: 4px 0; border-top: 1px solid var(--line); }
 dd { margin: 0; color: var(--dim); }
 #status { white-space: pre-line; }
-#files, #contacts { max-height: 230px; overflow: auto; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--line); }
+#files, #contacts, #shared { max-height: 230px; overflow: auto; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--line); }
 #files button { display: flex; gap: 12px; justify-content: space-between; width: 100%; padding-inline: 4px; border: 0; border-radius: 0; text-align: left; font-size: 14px; }
 #files button:focus-visible { outline-offset: -3px; }
-#files span { overflow-wrap: anywhere; }
+#shared li { padding: 4px; font-size: 14px; }
+#files span, #shared span { overflow-wrap: anywhere; }
 #contacts li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; padding-left: 4px; font-size: 14px; }
 #contacts span { overflow-wrap: anywhere; }
 #contacts li span + span { color: var(--dim); font-variant-numeric: tabular-nums; max-width: 9em; }
