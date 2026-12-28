@@ -10,6 +10,9 @@ use crate::state::{numbered, state};
 /// Phonet resources of the two radios, and the object that listens to the first. That of the second
 /// differs between versions of the firmware.
 pub const GSM: u8 = 0xf0;
+/// Data blocks of packet data, and the object that takes them.
+pub const PACKETS: u8 = 0xfd;
+const PACKETS_OBJECT: u8 = 0x25;
 pub const WIDEBAND: u8 = 0xed;
 const GSM_OBJECT: u8 = 0x03;
 
@@ -54,6 +57,15 @@ const SLOW: u8 = 0x70;
 const SMALL: u8 = 0x80;
 const FAST: u8 = 0xb0;
 const SPEECH: u8 = 0xc1;
+const PACKET: u8 = 0x91;
+
+/// About packets, from the phone: a data block. To the phone: one arrived, one is wanted, a transfer begins.
+const DATA_UP: u8 = 0x01;
+const DATA_DOWN: u8 = 0x80;
+const DATA_WANTED: u8 = 0x81;
+const DATA_BEGINS: u8 = 0x82;
+/// How well data is protected: from the best (23 bytes in a block) to the least (53).
+const PROTECTION: [(u8, usize); 4] = [(0x91, 23), (0x92, 33), (0x93, 39), (0x94, 53)];
 
 /// Where a block says that it could not be read.
 const UNREADABLE: usize = 12;
@@ -77,7 +89,7 @@ const LEVEL_AT: u64 = 7;
 
 numbered!(
     /// What the phone listens to.
-    Tuned { Nothing, Cell, Small, Speech }
+    Tuned { Nothing, Cell, Small, Speech, Packets }
 );
 
 #[derive(Default)]
@@ -145,6 +157,11 @@ fn message(id: u8, contents: &[u8]) -> Vec<u8> {
 fn wide_message(object: u8, contents: &[u8]) -> Vec<u8> {
     let [high, low] = (3 + contents.len() as u16).to_be_bytes();
     [&[MEDIUM, MCU, DEVICE, WIDEBAND, high, low, object, 0, 0][..], contents].concat()
+}
+
+fn packet_message(id: u8, contents: &[u8]) -> Vec<u8> {
+    let [high, low] = (4 + contents.len() as u16).to_be_bytes();
+    [&[MEDIUM, MCU, DEVICE, PACKETS, high, low, PACKETS_OBJECT, 0, 0, id][..], contents].concat()
 }
 
 /// A block whose first frame was this one.
@@ -230,6 +247,8 @@ impl Radio {
                 Tuned::Small => matches!(frame % ROUND, 0 | 25 | 36 | 45),
                 // Twice in 26 frames is often enough; a real channel has room for six blocks.
                 Tuned::Speech => matches!(frame % FRAMES, 5 | 12 | 18 | 25),
+                // Three times four frames, and one for other things.
+                Tuned::Packets => matches!(frame % FRAMES % 13, 3 | 7 | 11),
             }
     }
 
@@ -270,6 +289,9 @@ impl Radio {
         }
         // What our network sends.
         let Air::Own(gsm) = air else { return };
+        if self.tuned == Tuned::Packets && matches!(at % FRAMES % 13, 3 | 7 | 11) {
+            return packets(gsm, first, now, out);
+        }
         let mut pass = |kind, data: Option<Block>| out.extend(data.map(|d| block(cell::CHANNEL, kind, first, &d)));
         match (self.tuned, at % ROUND, at % FRAMES) {
             (Tuned::Cell, 5, _) => pass(BROADCAST, Some(cell::broadcast(round))),
@@ -314,6 +336,13 @@ impl Radio {
                 _ => Vec::new(),
             };
         }
+        if resource == PACKETS {
+            if let (Air::Own(gsm), DATA_UP, Some(_)) = (air, id, level) {
+                let length = PROTECTION.iter().find(|p| p.0 == b(1)).map_or(0, |p| p.1);
+                gsm.packet_data(contents.get(2..2 + length).unwrap_or_default(), now);
+            }
+            return Vec::new();
+        }
         // What is on the air, and what the phone hears of the network that it knows.
         let there = level.filter(|_| air.there());
         let level = level.filter(|_| self.knows(air));
@@ -343,6 +372,8 @@ impl Radio {
                 // A network with nothing smaller left gives a channel for speech for signalling alone.
                 let tuned = if kinds.contains(&SPEECH) || kinds.contains(&FAST) {
                     Tuned::Speech
+                } else if kinds.contains(&PACKET) {
+                    Tuned::Packets
                 } else if kinds.contains(&SMALL) {
                     Tuned::Small
                 } else if kinds.iter().any(|k| *k != 0) {
@@ -352,6 +383,9 @@ impl Radio {
                 };
                 if self.tuned != tuned {
                     self.tuned = tuned;
+                    if let Air::Own(gsm) = &mut *air {
+                        gsm.on_packets(tuned == Tuned::Packets, now);
+                    }
                     self.next = at + 2;
                 }
                 self.measuring &= tuned != Tuned::Nothing;
@@ -383,6 +417,10 @@ impl Radio {
                 vec![(self.end(sent), message(ASKED, &[b(2), x, y, z, 0, 0]))]
             }
             UP => {
+                if let (Air::Own(gsm), PACKET, Some(_)) = (&mut *air, b(1), level) {
+                    gsm.packet.control(contents.get(4..).unwrap_or_default());
+                    return Vec::new();
+                }
                 let way = match b(1) {
                     SLOW => Way::Slow,
                     SMALL => Way::Small,
@@ -399,6 +437,26 @@ impl Radio {
             }
             _ => Vec::new(),
         }
+    }
+}
+
+/// What passes on the packet channel in these four frames. The slot is counted from the phone's own.
+fn packets(gsm: &mut Gsm, first: u64, now: u64, out: &mut Vec<Vec<u8>>) {
+    let ([a, b, c], period) = (frame_bytes(first), gsm.packets(now));
+    if let Some(data) = period.control {
+        let mut control = block(cell::CHANNEL, PACKET, first, &data);
+        control[UNREADABLE] = 0;
+        out.push(control);
+    }
+    if period.begins {
+        out.push(packet_message(DATA_BEGINS, &[0, a, b, c, 0, 0]));
+    }
+    if let Some(data) = period.data {
+        let protection = PROTECTION.iter().find(|p| p.1 == data.len()).unwrap().0;
+        out.push(packet_message(DATA_DOWN, &[&[protection, 0, 0, a, b, c, 0, 0, 0, 0], &data[..]].concat()));
+    }
+    if period.wanted {
+        out.push(packet_message(DATA_WANTED, &[1, a, b, c, 0, 0]));
     }
 }
 

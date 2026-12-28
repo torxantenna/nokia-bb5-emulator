@@ -232,6 +232,7 @@ pub fn resume(m: &mut Machine, saved: &[u8], slots: &mut Slots) -> Result<Resume
     let how = match m.load(saved) {
         Ok(then) => {
             let sim = if then[1] == 0 { slots.sim.take() } else { None };
+            m.soc.with_network(|n, _| n.gsm.packet.net.resumed());
             std::mem::take(slots).fit(m);
             slots.sim = sim;
             if then == m.cards() {

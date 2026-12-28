@@ -279,7 +279,7 @@ impl Dsp {
             self.vibrating = bytes[3] == AUDIO && on != 0 && i16::from_be_bytes([high, low]) > 0;
         }
         match bytes[..] {
-            [_, _, _, radio::GSM | radio::WIDEBAND, ..] => {
+            [_, _, _, radio::GSM | radio::WIDEBAND | radio::PACKETS, ..] => {
                 let level = self.network.level();
                 let answers = self.radio.receive(&bytes, &mut air(&mut self.outside, &mut self.network), level, now);
                 self.later.extend(answers);

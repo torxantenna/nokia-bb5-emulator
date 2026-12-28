@@ -166,7 +166,7 @@ impl Soc {
     /// Reset or switch on again: the flash, the clock and what the outside world drives stay. RAM
     /// survives a reset, and the firmware leaves its reason there.
     pub fn restart(&mut self, keep_ram: bool) {
-        let old = std::mem::replace(self, Soc::new(Vec::new()));
+        let mut old = std::mem::replace(self, Soc::new(Vec::new()));
         self.cycles = old.cycles;
         self.nor = old.nor;
         self.nor.reset();

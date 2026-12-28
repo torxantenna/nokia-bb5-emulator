@@ -2,11 +2,13 @@
 //! public GSM standards in blocks of 23 bytes, and knows nothing of Nokia's way to pass them on, which
 //! is the business of `soc::dsp::radio`. Nothing here reaches a real network.
 
+mod bits;
 pub mod calls;
 pub mod cell;
 mod link;
 mod mobility;
 pub mod outside;
+pub mod packet;
 mod services;
 mod texts;
 
@@ -35,6 +37,8 @@ const CLOSE: [u8; 3] = [cell::RADIO, 0x0d, 0];
 const PAGED: u8 = 0x27;
 /// Frames from when the phone asks for a channel until it can listen to the answer.
 const TURN: u64 = 8;
+/// The number in a request for the packet channel, but for its last three bits.
+const PACKETS: u8 = 0x78;
 /// How long the phone is called, and how long until it is called again.
 const PAGE: u64 = CPU_HZ;
 const PAGE_AGAIN: u64 = 4 * CPU_HZ;
@@ -75,12 +79,15 @@ pub struct Gsm {
     connection: Option<Connection>,
     call: Option<calls::Call>,
     pub texts: texts::Texts,
+    pub packet: packet::Packet,
+    /// When the phone got leave to send packets.
+    let_send: Option<u64>,
     /// The time of the last thing that happened.
     now: u64,
     /// Log messages to standard error.
     pub verbose: bool,
 }
-state!(Gsm { name, phone, registered, told, asked, paged, listening, connection, call, texts, now } skip { verbose });
+state!(Gsm { name, phone, registered, told, asked, paged, listening, connection, call, texts, packet, let_send, now } skip { verbose });
 
 impl Gsm {
     pub fn new(name: &str) -> Gsm {
@@ -88,8 +95,8 @@ impl Gsm {
     }
 
     /// The same network for a phone that starts again. What waits for it still does.
-    pub fn restarted(&self) -> Gsm {
-        Gsm { verbose: self.verbose, texts: self.texts.restarted(), ..Gsm::new(&self.name) }
+    pub fn restarted(&mut self) -> Gsm {
+        Gsm { verbose: self.verbose, packet: self.packet.restarted(), texts: self.texts.restarted(), ..Gsm::new(&self.name) }
     }
 
     pub fn rename(&mut self, name: &str) {
@@ -112,7 +119,17 @@ impl Gsm {
         // Our phone listens here, so it has left its channel.
         self.gone();
         if let Some((asked, at)) = self.asked.take_if(|(_, at)| *at + TURN < frame) {
+            if asked & 0xf8 == PACKETS {
+                self.packet.grant();
+                self.let_send = Some(now);
+                return cell::packet_grant(asked, at);
+            }
             return cell::grant(asked, at);
+        }
+        // To send comes first; the phone then takes what waits for it.
+        let sending = self.let_send.is_some_and(|since| now < since + PAGE);
+        if let Some(name) = self.packet.waiting().filter(|_| self.asked.is_none() && !sending && !(self.wanted() && self.may_page(now))) {
+            return cell::packet_call(name);
         }
         if !self.registered || !self.wanted() || self.asked.is_some() {
             self.paged = None;
@@ -123,6 +140,44 @@ impl Gsm {
             self.paged = Some(now);
         }
         cell::page(if now >= since + PAGE { &[] } else { &self.phone })
+    }
+
+    /// It is time to call the phone.
+    fn may_page(&self, now: u64) -> bool {
+        self.registered && self.paged.is_none_or(|since| now < since + PAGE || now >= since + PAGE_AGAIN)
+    }
+
+    /// The next 20 ms on the packet channel.
+    pub fn packets(&mut self, now: u64) -> packet::Period {
+        self.now = now;
+        self.packet.period()
+    }
+
+    /// The phone listens to the packet channel, or not any more.
+    pub fn on_packets(&mut self, here: bool, now: u64) {
+        self.now = now;
+        if here {
+            (self.let_send, self.asked) = (None, None);
+        }
+        self.packet.tuned(here);
+    }
+
+    /// A data block from the phone.
+    pub fn packet_data(&mut self, block: &[u8], now: u64) {
+        self.now = now;
+        self.packet.data(block, now);
+        self.show_packets();
+    }
+
+    fn show_packets(&mut self) {
+        for (from_phone, message) in std::mem::take(&mut self.packet.said) {
+            self.show(from_phone, &message);
+        }
+        for request in std::mem::take(&mut self.packet.net.web.said) {
+            if self.verbose {
+                eprintln!("  {:8.3} s web {request}", self.now as f64 / CPU_HZ as f64);
+            }
+        }
     }
 
     /// A phone asks for a channel.
@@ -158,13 +213,15 @@ impl Gsm {
 
     /// When something happens by itself, whatever the phone does.
     pub fn due(&self) -> Option<u64> {
-        self.call_due().into_iter().chain(self.texts_due()).min()
+        self.call_due().into_iter().chain(self.texts_due()).chain(self.packet.due()).min()
     }
 
     pub fn step(&mut self, now: u64) {
         self.now = now;
         self.call_step(now);
         self.texts_step(now);
+        self.packet.step(now);
+        self.show_packets();
     }
 
     /// The phone hears nothing any more, nor is it heard.
@@ -172,6 +229,7 @@ impl Gsm {
         self.gone();
         self.call = None;
         (self.asked, self.paged, self.listening) = (None, None, false);
+        self.packet.tuned(false);
     }
 
     fn show(&self, from_phone: bool, message: &[u8]) {
