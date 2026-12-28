@@ -83,7 +83,7 @@ over its blocks is in the [radio study](radio-study.md).
 | Missing or made up | Effect |
 |---|---|
 | Speech | Calls are silent, and stay so. The DSP's own program handles speech, which never reaches the main program; anything we played would be our invention. See the [study](speech-study.md) |
-| Internet (packet data) | The cell offers none, so the browser and the shops cannot connect. Picture messages need it too |
+| Internet (packet data) | The cell offers none, so the browser and the shops cannot connect. Picture messages need it too. The phone's side is all in the main program, and a [study](internet-study.md) opened pages with it |
 | Delivery reports, broadcasts | Reports that the phone asks for never come |
 | Second call, conference | Refused. One call at a time |
 | Service codes such as `*#21#` | The network answers "not supported", and the phone says "Request not completed" |

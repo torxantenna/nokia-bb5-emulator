@@ -6,7 +6,9 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Internet | The phone's browser, picture messages | Large, not studied |
+| Internet: pages of our own | The phone's browser opens pages that the emulator serves, on the desktop and in the browser version | Large, medium risk: a [study](internet-study.md) opened pages with temporary code |
+| Internet: a gateway on the desktop | Real sites, simplified for the phone; secure ones too | Medium, after the first. How readable modern pages get is open |
+| Internet: Java programs, picture messages | Programs that go online; pictures to and from the computer | Not studied |
 
 ## Not planned
 
