@@ -1,3 +1,3 @@
-  56.00 s  2390510737 instructions 2e282032f4e13dd1 the picture is there
-  68.10 s  2554872474 instructions a311cba725fc3f9d it is shown
- 139.30 s  4023705504 instructions 1d7c4f58518a1e95 a photo is sent
+  55.00 s  2384304983 instructions 3e8f40d7599f7840 the picture is there
+  67.10 s  2551913151 instructions 169a9e849e620142 it is shown
+ 124.30 s  3978737962 instructions b196cb9aa43403b7 a photo is sent
