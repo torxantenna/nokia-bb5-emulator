@@ -2,6 +2,7 @@
 //! the conversation in texts. The network itself is in `gsm`, and nothing here reaches a real one.
 
 use crate::gsm::{calls, Gsm};
+use crate::mms::{self, Attachment, Message};
 use crate::state::state;
 use crate::text::{self, Part};
 use std::collections::VecDeque;
@@ -9,6 +10,11 @@ use std::collections::VecDeque;
 /// Texts in the conversation, and on their way to the phone.
 const KEPT: usize = 100;
 const WAITING: usize = 20;
+/// The largest picture for the phone, and the most of files in the conversation.
+const PICTURE: usize = 300 << 10;
+const FILES: usize = 8 << 20;
+/// The longest words with a picture.
+const WORDS: usize = 1000;
 /// Longest number and network name.
 const DIGITS: usize = 20;
 const NAME: usize = 20;
@@ -79,8 +85,10 @@ pub struct Text {
     /// Seconds from 1970-01-01 in local time; 0 until `set_time` for one from the phone.
     pub time: i64,
     pub fate: Fate,
+    /// Pictures and other files, if it is a picture message.
+    pub files: Vec<Attachment>,
 }
-state!(Text { id, sent, who, words, time, fate });
+state!(Text { id, sent, who, words, time, fate, files });
 
 pub struct Network {
     settings: Settings,
@@ -173,6 +181,30 @@ impl Network {
         Ok(())
     }
 
+    /// Send the phone a picture message, like a text. The picture is a JPEG, PNG or GIF file.
+    pub fn picture(&mut self, from: &str, words: &str, picture: Vec<u8>, time: i64) -> Result<(), &'static str> {
+        if self.texts.iter().filter(|t| t.fate == Fate::Waiting).count() >= WAITING {
+            return Err("Too many texts are waiting for the phone.");
+        }
+        let kind = mms::picture(&picture).ok_or("Only JPEG, PNG and GIF pictures can go to the phone.")?;
+        if picture.len() > PICTURE {
+            return Err("The picture is too large for the phone.");
+        }
+        let words = clean(words);
+        let words = words.trim();
+        if words.chars().count() > WORDS {
+            return Err("The words are too many for a picture message.");
+        }
+        let id = self.last + 1;
+        let file = Attachment { name: format!("picture.{}", if kind == "image/jpeg" { "jpg" } else { &kind[6..] }), kind: kind.into(), data: picture };
+        // Whether the sender is good shows before anything is kept.
+        text::push(from, &[0], time, 0)?;
+        let told = self.gsm.packet.net.web.messages.post(id, from, words, &file, time);
+        text::push(from, &told, time, id as u8)?.into_iter().for_each(|p| self.gsm.text(id, p));
+        self.keep(Text { who: from.trim().into(), words: words.into(), time, files: vec![file], ..Text::default() });
+        Ok(())
+    }
+
     /// Forget the conversation, except for texts still on their way.
     pub fn clear_texts(&mut self) {
         self.texts.retain(|t| t.fate == Fate::Waiting);
@@ -192,6 +224,14 @@ impl Network {
             let oldest = self.texts.iter().position(|t| t.fate != Fate::Waiting);
             oldest.and_then(|i| self.texts.remove(i));
         }
+        // The newest files stay.
+        let mut room = FILES;
+        for file in self.texts.iter_mut().rev().flat_map(|t| &mut t.files) {
+            if file.data.len() > room {
+                file.data = Vec::new();
+            }
+            room -= file.data.len();
+        }
     }
 
     fn settle(&mut self, id: u32, fate: Fate) {
@@ -202,7 +242,22 @@ impl Network {
     /// Take what the network has for the conversation.
     pub fn collect(&mut self) {
         let (arrived, settled) = (std::mem::take(&mut self.gsm.texts.arrived), std::mem::take(&mut self.gsm.texts.settled));
-        settled.into_iter().for_each(|(id, taken)| self.settle(id, if taken { Fate::Delivered } else { Fate::Lost }));
+        for (id, taken) in settled {
+            let messages = &mut self.gsm.packet.net.web.messages;
+            // The phone knows of a picture message; it does not have it yet.
+            if taken && messages.waits(id) {
+                continue;
+            }
+            messages.forget(id);
+            self.settle(id, if taken { Fate::Delivered } else { Fate::Lost });
+        }
+        let messages = &mut self.gsm.packet.net.web.messages;
+        let (arrived_too, settled) = (std::mem::take(&mut messages.arrived), std::mem::take(&mut messages.settled));
+        settled.into_iter().for_each(|(id, has)| self.settle(id, if has { Fate::Delivered } else { Fate::Lost }));
+        for Message { to, subject, words, attachments } in arrived_too {
+            let words = [subject, words].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n");
+            self.keep(Text { sent: true, who: clean(&to.join(", ")), words: clean(&words), fate: Fate::Delivered, files: attachments, ..Text::default() });
+        }
         arrived.iter().filter_map(|a| text::submitted(a)).for_each(|part| self.join(part));
     }
 
@@ -304,6 +359,42 @@ mod tests {
         assert_eq!(of("Name"), Some((true, 100, "Name".into())));
         assert_eq!(of("none").map(|s| s.0), Some(false));
         assert_eq!(of("Name:101"), None);
+    }
+
+    #[test]
+    fn pictures_in_the_conversation() {
+        let mut n = Network::default();
+        let jpeg = |size| [&b"\xff\xd8\xff"[..], &vec![1; size]].concat();
+        n.picture("555", "Look", jpeg(10), 5).unwrap();
+        for (from, picture) in [("", jpeg(1)), ("555", b"text".to_vec()), ("555", jpeg(PICTURE))] {
+            assert!(n.picture(from, "", picture, 5).is_err());
+        }
+        assert_eq!(n.texts().len(), 1);
+        // The phone knows of it, and has it later.
+        n.gsm.texts.settled = vec![(1, true)];
+        n.collect();
+        assert_eq!(n.texts()[0].fate, Fate::Waiting);
+        let mut saved = Vec::new();
+        n.save(&mut saved);
+        let mut n: Network = read(&mut &saved[..]).unwrap();
+        let mut n = n.restarted();
+        n.gsm.packet.net.web.messages.hear(b"\x8c\x85\x98m1\0\x8d\x92");
+        n.collect();
+        assert_eq!((n.texts()[0].fate, n.texts()[0].files[0].data.len()), (Fate::Delivered, 13));
+        // One that the phone does not even hear of.
+        n.picture("555", "", jpeg(10), 5).unwrap();
+        n.gsm.texts.settled = vec![(2, false)];
+        n.collect();
+        assert!(n.texts()[1].fate == Fate::Lost && !n.gsm.packet.net.web.messages.waits(2));
+        // Large ones from the phone: there is room for eight.
+        for _ in 0..10 {
+            let file = Attachment { name: "a".into(), kind: "video/3gpp".into(), data: vec![0; 1 << 20] };
+            n.gsm.packet.net.web.messages.arrived.push(Message { to: vec!["1".into(), "2".into()], subject: "S".into(), words: "W".into(), attachments: vec![file] });
+        }
+        n.collect();
+        let sizes: Vec<usize> = n.texts().iter().map(|t| t.files[0].data.len() >> 20).collect();
+        assert_eq!(sizes, [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
+        assert_eq!((&n.texts()[5].who[..], &n.texts()[5].words[..], n.texts()[5].sent), ("1, 2", "S\nW", true));
     }
 
     #[test]

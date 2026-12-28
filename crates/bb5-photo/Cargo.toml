@@ -6,4 +6,4 @@ publish.workspace = true
 
 [dependencies]
 bb5-core.workspace = true
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }

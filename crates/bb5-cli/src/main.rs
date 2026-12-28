@@ -10,7 +10,7 @@ use bb5_core::soc::timer::CPU_HZ;
 use bb5_core::{Machine, Stop};
 use bb5_fw::Package;
 use bb5_gateway::Gateway;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: bb5 info ZIP
@@ -29,6 +29,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
                    [--share FOLDER] [--internet]
                    [--text NUMBER:WORDS@SECONDS]... [--osmocom]
+                   [--picture NUMBER:FILE[:WORDS]@SECONDS]... [--pictures FOLDER]
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
                    [--chip-interrupt avilma|betty:BIT@SECONDS] [--load STATE] [--save STATE] [--shots PREFIX@SECONDS]...
 ADDR is hexadecimal. --io logs every device access, from --after on.
@@ -40,6 +41,7 @@ bb5 card works on card images; --card puts one in the phone, and what the phone 
 --network names the made-up mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
+--picture sends the phone a picture message, made to fit; --pictures saves the files of those from the phone in a folder.
 --osmocom turns the phone to Osmocom's network on this computer (see osmocom/network) instead of ours.
 --microphone plays a WAV file to the phone each time it records; without it, the microphone hears silence.
 --camera shows the phone's camera a JPEG or PNG file; without it, the camera sees a drawn landscape.
@@ -168,6 +170,7 @@ enum Input {
     Ring(String),
     /// Text the phone, from this number.
     Text(String, String),
+    Picture(String, Vec<u8>, String),
     /// The other end of a call does something.
     Far(fn(&mut Network, u64)),
     CardOut,
@@ -258,6 +261,7 @@ fn run() -> Result<(), String> {
     let mut microphone = None;
     let mut network_log = false;
     let mut share = None;
+    let mut pictures: Option<PathBuf> = None;
     let mut internet = false;
     let mut osmocom = false;
     let mut profile: Option<std::collections::HashMap<String, (u64, u64)>> = None;
@@ -332,6 +336,13 @@ fn run() -> Result<(), String> {
                 let ((from, words), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--text NUMBER:WORDS@SECONDS")?;
                 inputs.push((cycles(at)?, Input::Text(from.into(), words.into())));
             }
+            "--picture" => {
+                let v = value()?;
+                let ((from, rest), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--picture NUMBER:FILE[:WORDS]@SECONDS")?;
+                let (file, words) = rest.split_once(':').unwrap_or((rest, ""));
+                inputs.push((cycles(at)?, Input::Picture(from.into(), bb5_photo::for_message(file.as_ref())?, words.into())));
+            }
+            "--pictures" => pictures = Some(value()?.into()),
             "--answer" => inputs.push((cycles(&value()?)?, Input::Far(|n, _| n.answer()))),
             "--busy" => inputs.push((cycles(&value()?)?, Input::Far(Network::busy))),
             "--hang-up" => inputs.push((cycles(&value()?)?, Input::Far(Network::hang_up))),
@@ -435,6 +446,9 @@ fn run() -> Result<(), String> {
         m.soc.dsp.network.gsm.packet.net.web.files = Some(Box::new(folder));
     }
     m.soc.dsp.network.gsm.verbose = io || network_log;
+    if osmocom && inputs.iter().any(|i| matches!(i.1, Input::Picture(..))) {
+        return Err("Osmocom's network here has no packet data, which picture messages need".into());
+    }
     #[cfg(target_os = "linux")]
     let mut osmocom = if osmocom {
         bb5_core::osmocom::attach(&mut m);
@@ -473,6 +487,9 @@ fn run() -> Result<(), String> {
                 Input::Ring(number) => m.soc.with_network(|n, now| n.ring(&number, now)),
                 Input::Text(from, words) => {
                     m.soc.with_network(|n, now| n.text(&from, &words, time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
+                }
+                Input::Picture(from, picture, words) => {
+                    m.soc.with_network(|n, now| n.picture(&from, &words, picture, time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
                 }
                 Input::Far(act) => m.soc.with_network(act),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),
@@ -563,12 +580,20 @@ fn run() -> Result<(), String> {
     if let Some(path) = flash_out {
         std::fs::write(path, &m.soc.nor.bytes).map_err(|e| e.to_string())?;
     }
+    // As good as known, for those from the phone.
+    m.soc.dsp.network.set_time(time.unwrap_or(0) + (m.soc.cycles / CPU_HZ) as i64);
     for text in m.soc.dsp.network.texts() {
         println!("text {} {}{}: {}", if text.sent { "to" } else { "from" }, text.who, match text.fate {
             Fate::Waiting => " (waiting)",
             Fate::Lost => " (not delivered)",
             Fate::Delivered => "",
         }, text.words);
+        for file in &text.files {
+            println!("  with {} ({}, {} bytes)", file.name, file.kind, file.data.len());
+        }
+        if let Some(folder) = pictures.as_ref().filter(|_| text.sent) {
+            bb5_photo::store(folder, text)?.iter().for_each(|path| println!("  saved as {}", path.display()));
+        }
     }
     let seconds = start.elapsed().as_secs_f64();
     let n = m.cpu.instructions;

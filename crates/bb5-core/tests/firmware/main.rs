@@ -15,6 +15,7 @@ mod internet;
 mod java;
 mod microphone;
 mod network;
+mod pictures;
 mod texts;
 
 use bb5_core::controls::Key;
