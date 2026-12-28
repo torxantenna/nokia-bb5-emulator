@@ -1,3 +1,3 @@
-  40.00 s  2474339248 instructions fe46cb34bd0556fd a text has come
-  46.60 s  2617013767 instructions ac9395f8bcca0f43 the text is shown
-  56.00 s  2812067558 instructions 20db592ccf1f20d1 the answer is sent
+  40.00 s  2473946013 instructions 960d48c3c6519177 a text has come
+  46.60 s  2616692386 instructions eb4f823f86fd03be the text is shown
+  56.00 s  2811754369 instructions fb30873ca768252e the answer is sent

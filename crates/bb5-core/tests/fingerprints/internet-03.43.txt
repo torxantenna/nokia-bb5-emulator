@@ -1,0 +1,4 @@
+  63.10 s  2355688825 instructions 2250a900abac0833 the start page
+  68.20 s  2425773761 instructions 5ec2882f4ee1d0b9 a page with a picture
+  78.70 s  2569159910 instructions 86263372448788b0 the answer to a form
+ 137.90 s  4575762554 instructions 8c83cd935c779d63 a large page
