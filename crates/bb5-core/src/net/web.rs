@@ -1,6 +1,7 @@
 //! Requests for pages, and the pages of our own: where the phone begins, files, and what went wrong.
 
 use super::files::{kind, Files};
+use crate::mms;
 use crate::state::state;
 
 /// The most a request may be, with what it carries.
@@ -139,6 +140,8 @@ pub struct Web {
     /// Requests that are not answered yet.
     open: Vec<Request>,
     done: Vec<(u64, Vec<u8>, bool)>,
+    /// The server for picture messages.
+    pub messages: mms::Server,
     /// Requests for whoever knows the internet, if anybody does.
     pub asked: Vec<Request>,
     pub online: bool,
@@ -146,7 +149,7 @@ pub struct Web {
     /// Requests and how they were answered, for the log.
     pub said: Vec<String>,
 }
-state!(Web { count, open, done } skip { asked, online, files, said });
+state!(Web { count, open, done, messages } skip { asked, online, files, said });
 state!(Request { id, method, url, headers, body, stay });
 
 impl crate::state::State for (u64, Vec<u8>, bool) {
@@ -165,7 +168,7 @@ impl crate::state::State for (u64, Vec<u8>, bool) {
 impl Web {
     pub fn restarted(&mut self) -> Web {
         // The count goes on, as answers to earlier requests may still come.
-        Web { count: self.count, online: self.online, files: self.files.take(), ..Default::default() }
+        Web { count: self.count, online: self.online, files: self.files.take(), messages: self.messages.restarted(), ..Default::default() }
     }
 
     /// Take a request from what the phone sent, if there is a whole one.
@@ -241,13 +244,19 @@ impl Web {
     }
 
     /// What we can answer ourselves.
-    fn own(&self, request: &Request) -> Option<Answer> {
+    fn own(&mut self, request: &Request) -> Option<Answer> {
         let (site, path, question) = request.parts();
         if request.method == "CONNECT" {
             return Some(Answer::sorry(403, "Secure page", "The phone's own encryption is too old for today's sites. Try the address without https."));
         }
         if site == FILES {
             return Some(self.file(&decode(path, false)));
+        }
+        if site == mms::SERVER {
+            return Some(match &request.method[..] {
+                "POST" => Answer::new(200, mms::KIND, self.messages.hear(&request.body)),
+                _ => self.messages.fetch(path).map_or_else(|| Answer::new(404, "text/plain", Vec::new()), |m| Answer::new(200, mms::KIND, m)),
+            });
         }
         if site == HOME || site == GONE || site.ends_with(&format!(".{GONE}")) {
             return Some(match path {

@@ -9,6 +9,7 @@ pub mod gsm;
 pub mod hle;
 pub mod machine;
 pub mod microphone;
+pub mod mms;
 pub mod net;
 pub mod network;
 #[cfg(target_os = "linux")]

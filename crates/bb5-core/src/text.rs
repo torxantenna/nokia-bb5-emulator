@@ -19,6 +19,11 @@ const WORDS: u8 = 0xd0;
 /// Alphabets: seven bits, and sixteen.
 const NARROW: u8 = 0x00;
 const WIDE: u8 = 0x08;
+/// Bytes for a program in the phone, and the header that names the one for pushed messages (2948).
+const BYTES: u8 = 0x04;
+const PUSHED: [u8; 6] = [5, 4, 0x0b, 0x84, 0x23, 0xf0];
+/// All that fits into a message, with its header.
+const ROOM: usize = 140;
 /// How much fits: seven-bit characters and sixteen-bit ones, alone and as a part.
 const NARROW_ROOM: [usize; 2] = [160, 153];
 const WIDE_ROOM: [usize; 2] = [70, 67];
@@ -116,7 +121,7 @@ fn sender(from: &str) -> Result<Vec<u8>, &'static str> {
 }
 
 /// Year, month and day from days since 1970-01-01.
-fn date(days: i64) -> (i64, i64, i64) {
+pub(crate) fn date(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -175,6 +180,21 @@ pub fn deliver(from: &str, words: &str, time: i64, reference: u8) -> Result<Vec<
         let kind = if whole { DELIVER } else { DELIVER | HEADED };
         let alphabet = if is_narrow { NARROW } else { WIDE };
         [&[kind], &from[..], &[0, alphabet], &stamp(time), &[length as u8], &data].concat()
+    }).collect())
+}
+
+/// The messages that bring bytes to the phone's program for pushed messages.
+pub fn push(from: &str, data: &[u8], time: i64, reference: u8) -> Result<Vec<Vec<u8>>, &'static str> {
+    let from = sender(from)?;
+    let whole = data.len() < ROOM - PUSHED.len();
+    let parts: Vec<&[u8]> = data.chunks(ROOM - PUSHED.len() - HEADER).collect();
+    let parts = if whole { vec![data] } else { parts };
+    let count = parts.len() as u8;
+    Ok(parts.iter().enumerate().map(|(i, part)| {
+        let numbered = [0, 3, reference, count, i as u8 + 1];
+        let header = [&PUSHED[..], if whole { &[] } else { &numbered }].concat();
+        let length = 1 + header.len() + part.len();
+        [&[DELIVER | HEADED], &from[..], &[0, BYTES], &stamp(time), &[length as u8, header.len() as u8], &header, part].concat()
     }).collect())
 }
 
@@ -282,6 +302,19 @@ mod tests {
             assert_eq!(joined(&messages), words);
             let last = back(&messages[1]);
             assert_eq!((last.reference, last.count, last.index), (9, 2, 2));
+        }
+    }
+
+    #[test]
+    fn bytes_for_a_program() {
+        for (length, count) in [(1, 1), (133, 1), (134, 2), (256, 2), (257, 3)] {
+            let data: Vec<u8> = (0..length).map(|i| i as u8).collect();
+            let messages = push("+1555", &data, 0, 3).unwrap();
+            assert_eq!(messages.len(), count, "{length}");
+            assert!(messages.iter().all(|m| m.len() <= 15 + ROOM));
+            let bytes: Vec<u8> = messages.iter().flat_map(|m| back(m).words).map(|w| w as u8).collect();
+            assert_eq!(bytes, data);
+            assert_eq!(back(&messages[count - 1]).index as usize, count);
         }
     }
 

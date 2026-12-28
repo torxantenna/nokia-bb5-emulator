@@ -212,9 +212,9 @@ name = "bb5-gateway"
 version = "0.1.0"
 dependencies = [
  "bb5-core",
+ "bb5-photo",
  "encoding_rs",
  "html5ever",
- "image",
  "markup5ever_rcdom",
  "ureq",
  "url",

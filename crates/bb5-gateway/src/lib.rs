@@ -6,10 +6,10 @@
 
 mod address;
 mod fetch;
-mod picture;
 mod simple;
 
 use bb5_core::net::web::{Answer, Request, Web};
+use bb5_photo::{fit, Room};
 use fetch::{plainly, Fetcher, Got};
 use simple::Page;
 use std::collections::VecDeque;
@@ -27,6 +27,8 @@ const KEPT: usize = 8;
 const PARTS: &str = "gateway";
 /// The most the phone gets of anything that is not a page or a picture.
 const LARGEST_FILE: usize = 2 << 20;
+/// The browser's page is this wide, but for its scroll bar; higher ones cannot be seen whole anyway.
+const PICTURE: Room = Room { wide: 220, high: 640, gif: 8 << 10, qualities: &[60], bytes: usize::MAX };
 /// Pages that were made for phones like this one name one of these.
 const FOR_PHONES: [&str; 3] = ["//WAPFORUM//DTD", "XHTML Mobile", "XHTML Basic"];
 /// Larger ones are cut even so.
@@ -112,7 +114,7 @@ impl Desk {
             answer.headers.push(("Location".into(), plainly(&to).into()));
             answer
         } else if picture || request.wants_page() && plain.starts_with("image/") {
-            match picture::fit(&got.body) {
+            match fit(&got.body, &PICTURE) {
                 Some((kind, data)) if got.status < 400 => Answer::new(200, kind, data),
                 _ if picture => Answer::new(404, "text/plain", Vec::new()),
                 _ => sorry("This picture is of a kind that cannot be shown."),

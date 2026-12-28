@@ -1,0 +1,3 @@
+  56.00 s  2405259878 instructions 4ddc3e8af34b2492 the picture is there
+  68.10 s  2569582804 instructions dd6d65e50f335632 it is shown
+ 139.30 s  4039791927 instructions 8071ce736c51b4bc a photo is sent

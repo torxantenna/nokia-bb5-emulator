@@ -411,6 +411,13 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Seconds of that kind as "YYYY-MM-DD HH:MM".
+pub fn written_time(time: i64) -> String {
+    let (year, month, day) = crate::text::date(time.div_euclid(86_400));
+    let minutes = time.rem_euclid(86_400) / 60;
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 /// "YYYY-MM-DD HH:MM", as seconds for `Machine::set_clock`.
 pub fn parse_time(text: &str) -> Option<i64> {
     let (date, time) = text.trim().split_once([' ', 'T']).unwrap_or((text.trim(), "00:00"));
