@@ -28,7 +28,7 @@ const USAGE: &str = "usage: bb5 info ZIP
                    [--network NAME[:STRENGTH][@SECONDS]|none[@SECONDS]]... [--ring NUMBER@SECONDS]...
                    [--answer SECONDS]... [--busy SECONDS]... [--hang-up SECONDS]... [--network-log]
                    [--share FOLDER] [--internet]
-                   [--text NUMBER:WORDS@SECONDS]... [--osmocom]
+                   [--text NUMBER:WORDS@SECONDS]... [--mail ADDRESS:SUBJECT:WORDS@SECONDS]... [--osmocom]
                    [--picture NUMBER:FILE[:WORDS]@SECONDS]... [--pictures FOLDER]
                    [--tune NUMBER:FILE[:WORDS]@SECONDS]... [--picture-tune NUMBER:PICTURE:TUNE[:WORDS]@SECONDS]...
                    [--sim FILE] [--no-sim] [--sim-log] [--camera PICTURE] [--camera-log] [--clock TIME|now|none]
@@ -42,6 +42,7 @@ bb5 card works on card images; --card puts one in the phone, and what the phone 
 --network names the made-up mobile network and gives its signal strength in percent, or switches it off.
 --ring calls the phone, from no number as @SECONDS; --answer, --busy and --hang-up are what the other end of a call does.
 --text sends the phone a text; those from the phone are printed at the end.
+--mail sends it email, with or without a subject, from an address that can also stand for the number in the options below.
 --picture sends the phone a picture message, made to fit; --pictures saves the files of those from the phone in a folder.
 --tune sends it a MIDI, MP3, AMR, AAC, M4A or WAV file as it is, and --picture-tune one message with both.
 --osmocom turns the phone to Osmocom's network on this computer (see osmocom/network) instead of ours.
@@ -172,6 +173,8 @@ enum Input {
     Ring(String),
     /// Text the phone, from this number.
     Text(String, String),
+    /// Email to the phone: from this address, with this subject.
+    Mail(String, String, String),
     /// The same with files.
     Message(String, Vec<(String, Vec<u8>)>, String),
     /// The other end of a call does something.
@@ -339,6 +342,12 @@ fn run() -> Result<(), String> {
                 let ((from, words), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--text NUMBER:WORDS@SECONDS")?;
                 inputs.push((cycles(at)?, Input::Text(from.into(), words.into())));
             }
+            "--mail" => {
+                let v = value()?;
+                let (what, at) = v.rsplit_once('@').ok_or("--mail ADDRESS:SUBJECT:WORDS@SECONDS")?;
+                let &[from, subject, words] = &what.splitn(3, ':').collect::<Vec<_>>()[..] else { return Err("--mail ADDRESS:SUBJECT:WORDS@SECONDS".into()) };
+                inputs.push((cycles(at)?, Input::Mail(from.into(), subject.into(), words.into())));
+            }
             "--picture" => {
                 let v = value()?;
                 let ((from, rest), at) = v.rsplit_once('@').and_then(|(t, at)| Some((t.split_once(':')?, at))).ok_or("--picture NUMBER:FILE[:WORDS]@SECONDS")?;
@@ -463,8 +472,8 @@ fn run() -> Result<(), String> {
         m.soc.dsp.network.gsm.packet.net.web.files = Some(Box::new(folder));
     }
     m.soc.dsp.network.gsm.verbose = io || network_log;
-    if osmocom && inputs.iter().any(|i| matches!(i.1, Input::Message(..))) {
-        return Err("Osmocom's network here has no packet data, which messages with files need".into());
+    if osmocom && inputs.iter().any(|i| matches!(i.1, Input::Message(..) | Input::Mail(..))) {
+        return Err("Osmocom's network here has no packet data, which email and messages with files need".into());
     }
     #[cfg(target_os = "linux")]
     let mut osmocom = if osmocom {
@@ -507,6 +516,9 @@ fn run() -> Result<(), String> {
                 }
                 Input::Message(from, files, words) => {
                     m.soc.with_network(|n, now| n.message(&from, &words, files, time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
+                }
+                Input::Mail(from, subject, words) => {
+                    m.soc.with_network(|n, now| n.mail(&from, &subject, &words, Vec::new(), time.unwrap_or(0) + (now / CPU_HZ) as i64))?;
                 }
                 Input::Far(act) => m.soc.with_network(act),
                 Input::CardOut => pulled = m.soc.insert_card(None).or(pulled),

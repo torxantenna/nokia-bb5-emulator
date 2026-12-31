@@ -18,6 +18,8 @@ const AROUND: usize = 1 << 10;
 const FILES: usize = 8 << 20;
 /// The longest words with files.
 const WORDS: usize = 1000;
+/// The longest words of email.
+const LETTER: usize = 10_000;
 /// The longest name of a tune, without its end.
 const TUNE: usize = 40;
 /// Longest number and network name.
@@ -136,6 +138,34 @@ fn digits(number: &str) -> String {
 }
 
 /// Words without control characters, which would only confuse whoever shows them.
+/// Words with their subject above them.
+fn below(subject: &str, words: &str) -> String {
+    [subject, words].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// Files for a message, with the kinds they have: a picture, a tune, or both in this order.
+fn sorted(files: Vec<(String, Vec<u8>)>) -> Result<Vec<Attachment>, &'static str> {
+    let (mut pictures, mut tunes) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        if let Some(kind) = mms::picture(&data) {
+            if data.len() > PICTURE {
+                return Err("The picture is too large for the phone.");
+            }
+            let name = format!("picture.{}", if kind == "image/jpeg" { "jpg" } else { &kind[6..] });
+            pictures.push(Attachment { name, kind: kind.into(), data });
+        } else if let Some((kind, end)) = mms::tune(&data) {
+            tunes.push(Attachment { name: tune_name(&name, end), kind: kind.into(), data });
+        } else {
+            return Err("Only pictures (JPEG, PNG, GIF) and tunes (MIDI, MP3, AMR, AAC, M4A, WAV) can go to the phone.");
+        }
+    }
+    if pictures.len() > 1 || tunes.len() > 1 {
+        return Err("A message has one picture, one tune, or one of each.");
+    }
+    pictures.append(&mut tunes);
+    Ok(pictures)
+}
+
 fn clean(words: &str) -> String {
     words.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| c == '\n' || !c.is_control()).collect()
 }
@@ -188,6 +218,9 @@ impl Network {
     /// Send a text to the phone; it goes out when the phone has a network. `time` is in seconds from
     /// 1970-01-01 in local time.
     pub fn text(&mut self, from: &str, words: &str, time: i64) -> Result<(), &'static str> {
+        if from.contains('@') {
+            return self.mail(from, "", words, Vec::new(), time);
+        }
         if self.texts.iter().filter(|t| t.fate == Fate::Waiting).count() >= WAITING {
             return Err("Too many texts are waiting for the phone.");
         }
@@ -202,42 +235,63 @@ impl Network {
     /// Send the phone a multimedia message, like a text. The files, with their names, are a picture (JPEG, PNG or GIF),
     /// a tune (MIDI, MP3, AMR, AAC, M4A or WAV), or one of each.
     pub fn message(&mut self, from: &str, words: &str, files: Vec<(String, Vec<u8>)>, time: i64) -> Result<(), &'static str> {
+        if from.contains('@') {
+            return self.mail(from, "", words, files, time);
+        }
         if self.texts.iter().filter(|t| t.fate == Fate::Waiting).count() >= WAITING {
             return Err("Too many texts are waiting for the phone.");
         }
-        let (mut pictures, mut tunes) = (Vec::new(), Vec::new());
-        for (name, data) in files {
-            if let Some(kind) = mms::picture(&data) {
-                if data.len() > PICTURE {
-                    return Err("The picture is too large for the phone.");
-                }
-                let name = format!("picture.{}", if kind == "image/jpeg" { "jpg" } else { &kind[6..] });
-                pictures.push(Attachment { name, kind: kind.into(), data });
-            } else if let Some((kind, end)) = mms::tune(&data) {
-                tunes.push(Attachment { name: tune_name(&name, end), kind: kind.into(), data });
-            } else {
-                return Err("Only pictures (JPEG, PNG, GIF) and tunes (MIDI, MP3, AMR, AAC, M4A, WAV) can go to the phone.");
-            }
-        }
-        if pictures.len() > 1 || tunes.len() > 1 || pictures.len() + tunes.len() == 0 {
+        let files = sorted(files)?;
+        if files.is_empty() {
             return Err("A message has one picture, one tune, or one of each.");
         }
-        pictures.append(&mut tunes);
-        let files = pictures;
         let words = clean(words);
         let words = words.trim();
         if words.chars().count() > WORDS {
             return Err("The words are too many for a message with files.");
         }
+        // Whether the sender is good shows before anything is kept.
+        text::push(from, &[0], time, 0)?;
+        self.post(from, from, "", words, &files, time)?;
+        self.keep(Text { who: clean(from.trim()), words: words.into(), time, files, ..Text::default() });
+        Ok(())
+    }
+
+    /// Give the server a message for the phone, and tell the phone in a text from `teller`.
+    fn post(&mut self, teller: &str, from: &str, subject: &str, words: &str, files: &[Attachment], time: i64) -> Result<(), &'static str> {
         if files.iter().map(|f| f.data.len()).sum::<usize>() + words.len() + AROUND > MESSAGE {
             return Err("Too large: a message to the phone has room for 600 KB. Larger files can go on its memory card.");
         }
         let id = self.last + 1;
-        // Whether the sender is good shows before anything is kept.
-        text::push(from, &[0], time, 0)?;
-        let told = self.gsm.packet.net.web.messages.post(id, from, words, &files, time);
-        text::push(from, &told, time, id as u8)?.into_iter().for_each(|p| self.gsm.text(id, p));
-        self.keep(Text { who: clean(from.trim()), words: words.into(), time, files, ..Text::default() });
+        let told = self.gsm.packet.net.web.messages.post(id, from, subject, words, files, time);
+        text::push(teller, &told, time, id as u8)?.into_iter().for_each(|p| self.gsm.text(id, p));
+        Ok(())
+    }
+
+    /// Send the phone email, perhaps with files as for `message`. It goes as a text if it can, and else as a
+    /// multimedia message.
+    pub fn mail(&mut self, from: &str, subject: &str, words: &str, files: Vec<(String, Vec<u8>)>, time: i64) -> Result<(), &'static str> {
+        if self.texts.iter().filter(|t| t.fate == Fate::Waiting).count() >= WAITING {
+            return Err("Too many texts are waiting for the phone.");
+        }
+        let from = from.trim();
+        text::address(from)?;
+        let subject = text::subject(subject)?;
+        let files = sorted(files)?;
+        let words = clean(words);
+        let words = words.trim();
+        if subject.is_empty() && words.is_empty() && files.is_empty() {
+            return Err("The email is empty.");
+        }
+        if words.chars().count() > LETTER {
+            return Err("The email is too long: there is room for 10,000 characters.");
+        }
+        let id = self.last + 1;
+        match text::mail(from, &subject, words, time, id as u8).filter(|_| files.is_empty()) {
+            Some(parts) => parts.into_iter().for_each(|p| self.gsm.text(id, p)),
+            None => self.post(text::CENTRE, from, &subject, words, &files, time)?,
+        }
+        self.keep(Text { who: from.into(), words: below(&subject, words), time, files, ..Text::default() });
         Ok(())
     }
 
@@ -291,8 +345,7 @@ impl Network {
         let (arrived_too, settled) = (std::mem::take(&mut messages.arrived), std::mem::take(&mut messages.settled));
         settled.into_iter().for_each(|(id, has)| self.settle(id, if has { Fate::Delivered } else { Fate::Lost }));
         for Message { to, subject, words, attachments } in arrived_too {
-            let words = [subject, words].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n");
-            self.keep(Text { sent: true, who: clean(&to.join(", ")), words: clean(&words), fate: Fate::Delivered, files: attachments, ..Text::default() });
+            self.keep(Text { sent: true, who: clean(&to.join(", ")), words: clean(&below(&subject, &words)), fate: Fate::Delivered, files: attachments, ..Text::default() });
         }
         arrived.iter().filter_map(|a| text::submitted(a)).for_each(|part| self.join(part));
     }
@@ -311,7 +364,14 @@ impl Network {
         self.arrived = others.into();
         all.sort_by_key(|p| p.index);
         let words: Vec<u16> = all.into_iter().flat_map(|p| p.words).collect();
-        self.keep(Text { sent: true, who: part.to, words: clean(&String::from_utf16_lossy(&words)), fate: Fate::Delivered, ..Text::default() });
+        let words = String::from_utf16_lossy(&words);
+        let (who, words) = if part.to == text::TO_CENTRE {
+            let (to, subject, words) = text::mailed(&words);
+            (clean(to), below(subject, words))
+        } else {
+            (part.to, words)
+        };
+        self.keep(Text { sent: true, who, words: clean(&words), fate: Fate::Delivered, ..Text::default() });
     }
 
     /// Call the phone. Nothing happens without a network, or during another call.
@@ -450,6 +510,37 @@ mod tests {
         assert!(refused(vec![file("a", b"\0\0\0\x18ftyp3gp4", 9)]).starts_with("Only"));
         n.message("555", "", vec![file("\u{f6}", b"ID3", 598 << 10)], 0).unwrap();
         assert_eq!(n.texts()[1].files[0].name, "tune.mp3");
+    }
+
+    #[test]
+    fn mail_in_the_conversation() {
+        let mut n = Network::default();
+        let picture = || vec![(String::new(), b"\xff\xd8\xff".to_vec())];
+        let waits = |n: &Network, id| n.gsm.packet.net.web.messages.waits(id);
+        n.mail(" anna@example.com ", "Plans (July)", "Hello\n", vec![], 5).unwrap();
+        n.mail("anna@example.com", "Plans", &"a".repeat(2000), vec![], 5).unwrap();
+        n.mail("anna@example.com", "", &"a".repeat(LETTER), vec![], 5).unwrap();
+        n.message("anna@example.com", "", picture(), 5).unwrap();
+        n.text("anna@example.com", "Hi", 5).unwrap();
+        assert_eq!((&n.texts()[0].who[..], &n.texts()[0].words[..]), ("anna@example.com", "Plans [July]\nHello"));
+        assert_eq!([1, 2, 3, 4, 5].map(|id| waits(&n, id)), [false, true, true, true, false]);
+        for (from, subject, words, files) in [
+            ("anna@", "", "x".to_string(), vec![]),
+            ("5551234", "", "x".into(), vec![]),
+            ("a@b", " ", " ".into(), vec![]),
+            ("a@b", &"a".repeat(101)[..], "x".into(), vec![]),
+            ("a@b", "", "a".repeat(LETTER + 1), vec![]),
+            ("a@b", "", "x".into(), vec![(String::new(), b"text".to_vec())]),
+        ] {
+            assert!(n.mail(from, subject, &words, files, 5).is_err());
+        }
+        assert_eq!(n.texts().len(), 5);
+        // From the phone, to whatever number it has for the centre.
+        let text = "you@files.com (Hi)Two\nlines";
+        n.gsm.texts.arrived = vec![[&[1, 1, 3, 0x81, 0x55, 0xf5, 0x32, 4, text.len() as u8], text.as_bytes()].concat()];
+        n.collect();
+        let text = n.texts().back().unwrap();
+        assert_eq!((text.sent, &text.who[..], &text.words[..]), (true, "you@files.com", "Hi\nTwo\nlines"));
     }
 
     #[test]

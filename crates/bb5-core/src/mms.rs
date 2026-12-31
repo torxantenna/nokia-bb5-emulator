@@ -146,20 +146,25 @@ fn words(text: &str) -> Vec<u8> {
     if text.is_ascii() { ended(text) } else { with_length(&[&[UTF_8], &ended(text)[..]].concat()) }
 }
 
-/// An address in the server's form. `from` is a number, or a name in its place.
+/// An address in the server's form. `from` is a number, or a name or email address in its place.
 fn sender(from: &str) -> Vec<u8> {
-    let address = if from.chars().any(char::is_alphabetic) { from.trim().to_string() } else { from.chars().filter(|c| !c.is_whitespace() && !"()-".contains(*c)).collect::<String>() + "/TYPE=PLMN" };
+    let address = if from.chars().any(|c| c.is_alphabetic() || c == '@') { from.trim().to_string() } else { from.chars().filter(|c| !c.is_whitespace() && !"()-".contains(*c)).collect::<String>() + "/TYPE=PLMN" };
     [&[FROM], &with_length(&[&[0x80], &words(&address)[..]].concat())[..]].concat()
 }
 
+/// The field for a subject, if there is one.
+fn about(subject: &str) -> Vec<u8> {
+    if subject.is_empty() { Vec::new() } else { [vec![SUBJECT], words(subject)].concat() }
+}
+
 /// Tell the phone of a message for it: the contents of a text to its program for messages.
-fn notification(name: &str, from: &str, size: usize) -> Vec<u8> {
+fn notification(name: &str, from: &str, subject: &str, size: usize) -> Vec<u8> {
     let place = format!("http://{SERVER}/{name}");
     // Pushed, with a head of three bytes: this kind of message, for the program with number 4.
     let head = [1, 6, 3, 0xbe, 0xaf, 0x84];
     // It stays for a week from now on.
     let expires = with_length(&[&[0x81], &long(7 * 86_400)[..]].concat());
-    [&head[..], &[FOR, NOTIFY, TRANSACTION], &ended(name), &[VERSION, VERSION_1_2], &sender(from), &[CLASS, PERSONAL, SIZE], &long(size as u32), &[EXPIRES], &expires, &[PLACE], &ended(&place)].concat()
+    [&head[..], &[FOR, NOTIFY, TRANSACTION], &ended(name), &[VERSION, VERSION_1_2], &sender(from), &about(subject), &[CLASS, PERSONAL, SIZE], &long(size as u32), &[EXPIRES], &expires, &[PLACE], &ended(&place)].concat()
 }
 
 fn part(kind: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
@@ -167,10 +172,12 @@ fn part(kind: &[u8], name: &str, data: &[u8]) -> Vec<u8> {
     [seven(head.len()), seven(data.len()), head, data.to_vec()].concat()
 }
 
-/// A message for the phone: words, a picture, a tune, and how to show them on its screen.
-fn message(name: &str, from: &str, text: &str, files: &[Attachment], time: i64) -> Vec<u8> {
+/// A message for the phone: words, a picture, a tune, whatever there is of them, and how to show them on its screen.
+fn message(name: &str, from: &str, subject: &str, text: &str, files: &[Attachment], time: i64) -> Vec<u8> {
     let (high, region, shown) = if text.is_empty() {
         (260, "", "")
+    } else if files.is_empty() {
+        (0, "<region id=\"Text\" left=\"0\" top=\"0\" width=\"240\" height=\"260\" fit=\"scroll\"/>", "<text src=\"words.txt\" region=\"Text\"/>")
     } else {
         (200, "<region id=\"Text\" left=\"0\" top=\"200\" width=\"240\" height=\"60\" fit=\"scroll\"/>", "<text src=\"words.txt\" region=\"Text\"/>")
     };
@@ -181,8 +188,9 @@ fn message(name: &str, from: &str, text: &str, files: &[Attachment], time: i64) 
         .collect();
     // A tune sets the time itself.
     let lasts = if files.iter().any(sounds) { "" } else { " dur=\"8s\"" };
+    let image = if files.is_empty() { String::new() } else { format!("<region id=\"Image\" left=\"0\" top=\"0\" width=\"240\" height=\"{high}\" fit=\"meet\"/>") };
     let layout = format!(
-        "<smil><head><layout><root-layout width=\"240\" height=\"260\"/><region id=\"Image\" left=\"0\" top=\"0\" width=\"240\" height=\"{high}\" fit=\"meet\"/>{region}</layout></head>\
+        "<smil><head><layout><root-layout width=\"240\" height=\"260\"/>{image}{region}</layout></head>\
          <body><par{lasts}>{}{shown}</par></body></smil>",
         media.concat()
     );
@@ -195,7 +203,7 @@ fn message(name: &str, from: &str, text: &str, files: &[Attachment], time: i64) 
         parts.push(part(&[3, 0x83, 0x81, UTF_8], "words.txt", text.as_bytes()));
     }
     let content = with_length(&[&[0xb3, 0x89], &ended(LAYOUT)[..], &[0x8a], &ended("<layout.smil>")].concat());
-    let head = [&[FOR, MESSAGE, TRANSACTION], &ended(name)[..], &[VERSION, VERSION_1_2, DATE], &long(time.clamp(0, u32::MAX as i64) as u32), &sender(from), &[CLASS, PERSONAL, CONTENT], &content].concat();
+    let head = [&[FOR, MESSAGE, TRANSACTION], &ended(name)[..], &[VERSION, VERSION_1_2, DATE], &long(time.clamp(0, u32::MAX as i64) as u32), &sender(from), &about(subject), &[CLASS, PERSONAL, CONTENT], &content].concat();
     [head, seven(parts.len()), parts.concat()].concat()
 }
 
@@ -403,10 +411,10 @@ impl Server {
     }
 
     /// Take a message for the phone. Returns what a text has to tell it.
-    pub fn post(&mut self, number: u32, from: &str, text: &str, files: &[Attachment], time: i64) -> Vec<u8> {
+    pub fn post(&mut self, number: u32, from: &str, subject: &str, text: &str, files: &[Attachment], time: i64) -> Vec<u8> {
         let name = format!("m{number}");
-        let message = message(&name, from, text, files, time);
-        let notification = notification(&name, from, message.len());
+        let message = message(&name, from, subject, text, files, time);
+        let notification = notification(&name, from, subject, message.len());
         self.waiting.insert(number, message);
         notification
     }
@@ -501,7 +509,7 @@ mod tests {
     fn layouts() {
         let tune = Attachment { name: "b.mid".into(), kind: "audio/midi".into(), data: b"MThd".to_vec() };
         let layout = |files: &[Attachment]| {
-            let whole = String::from_utf8_lossy(&message("m1", "1", "", files, 0)).into_owned();
+            let whole = String::from_utf8_lossy(&message("m1", "1", "", "", files, 0)).into_owned();
             let (from, to) = (whole.find("<body>").unwrap() + 6, whole.find("</body>").unwrap());
             whole[from..to].to_string()
         };
@@ -514,7 +522,7 @@ mod tests {
     fn a_message_for_the_phone() {
         let mut server = Server::default();
         let large = vec![7; 70_000];
-        let told = server.post(12, "+1 (555) 123", "Hé", &[picture_of(&large)], 1_798_500_000);
+        let told = server.post(12, "+1 (555) 123", "", "Hé", &[picture_of(&large)], 1_798_500_000);
         assert!(told.windows(33).any(|w| w == b"\x83http://mmsc.cingular.com/m12\0".as_slice()) || told.ends_with(b"\x83http://mmsc.cingular.com/m12\0"));
         assert!(told.windows(17).any(|w| w == b"+1555123/TYPE=PLMN".get(..17).unwrap()));
         let whole = server.fetch("/m12").unwrap();
@@ -533,9 +541,24 @@ mod tests {
             server.hear(b"\x8c\x85\x98m12\0\x8d\x92");
         }
         assert!(server.settled == [(12, true)] && !server.waits(12));
-        server.post(13, "Weather", "", &[picture_of(b"x")], 0);
+        server.post(13, "Weather", "", "", &[picture_of(b"x")], 0);
         server.hear(b"\x8c\x83\x98m13\0\x8d\x92\x95\x82");
         assert_eq!(server.settled[1], (13, false));
+    }
+
+    #[test]
+    fn mail_for_the_phone() {
+        let mut server = Server::default();
+        let told = server.post(1, "1@2", "Grüße", "Long", &[], 0);
+        let has = |all: &[u8], what: &[u8]| all.windows(what.len()).any(|w| w == what);
+        let mut whole = server.fetch("/m1").unwrap();
+        for all in [&told, &whole] {
+            assert!(has(all, b"\x89\x05\x801@2\0") && has(all, &about("Grüße")));
+        }
+        whole[1] = SEND;
+        let Some(Said::Send(_, m)) = read(&whole) else { panic!() };
+        assert_eq!((&m.subject[..], &m.words[..], m.attachments.len()), ("Grüße", "Long", 0));
+        assert!(!has(&whole, b"region=\"Image\"") && !has(&server.post(2, "1", "", "x", &[], 0), &[SUBJECT]));
     }
 
     #[test]

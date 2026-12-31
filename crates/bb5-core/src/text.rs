@@ -58,6 +58,16 @@ fn letters(septets: &[u8]) -> Vec<u16> {
     out.encode_utf16().collect()
 }
 
+/// What a text is for: words as they are, or email through the operator's centre (GSM 03.40, 3.8 and 9.2.3.9).
+const ORDINARY: u8 = 0;
+const MAIL: u8 = 0x32;
+/// The made-up centre's number, and what stands for it as the other end of the phone's email.
+pub const CENTRE: &str = "5550100";
+pub const TO_CENTRE: &str = "@";
+/// Longest address and subject of email to the phone.
+const ADDRESS: usize = 60;
+const SUBJECT: usize = 100;
+
 /// Seven-bit characters packed into bytes, after the room of `skip` such characters.
 fn pack(septets: &[u8], skip: usize) -> Vec<u8> {
     let mut out = vec![0; ((skip + septets.len()) * 7).div_ceil(8)];
@@ -146,6 +156,48 @@ pub fn deliver(from: &str, words: &str, time: i64, reference: u8) -> Result<Vec<
     if words.is_empty() {
         return Err("The text is empty.");
     }
+    parts(&from, ORDINARY, words, time, reference).ok_or("The text is too long.")
+}
+
+/// Whether this can be an email address. Otherwise, why not.
+pub fn address(address: &str) -> Result<(), &'static str> {
+    let good = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-=?^_{|}~.".contains(c);
+    let whole = |part: &str| part.split('.').all(|p| !p.is_empty());
+    match address.split_once('@') {
+        _ if address.len() > ADDRESS => Err("The email address is too long."),
+        Some((name, place)) if whole(name) && whole(place) && name.chars().all(good) && place.chars().all(|c| c.is_ascii_alphanumeric() || "-.".contains(c)) => Ok(()),
+        _ => Err("This is not an email address, such as anna@example.com."),
+    }
+}
+
+/// A subject as email to the phone can have it: the phone takes the first bracket for its end.
+pub fn subject(subject: &str) -> Result<String, &'static str> {
+    let subject: String = subject.trim().chars().map(|c| match c {
+        '(' => '[',
+        ')' => ']',
+        c if c.is_control() => ' ',
+        c => c,
+    }).collect();
+    if subject.chars().count() > SUBJECT { Err("The subject is too long.") } else { Ok(subject) }
+}
+
+/// The messages that bring email to the phone, or nothing if it is too long for them.
+pub fn mail(address: &str, subject: &str, words: &str, time: i64, reference: u8) -> Option<Vec<Vec<u8>>> {
+    // Words that begin with a bracket would be taken for a subject.
+    let whole = if subject.is_empty() && !words.starts_with('(') { format!("{address} {words}") } else { format!("{address}({subject}){words}") };
+    parts(&sender(CENTRE).ok()?, MAIL, &whole, time, reference)
+}
+
+/// Email from the phone: its receivers, subject and words.
+pub fn mailed(whole: &str) -> (&str, &str, &str) {
+    let (to, rest) = whole.split_at(whole.find([' ', '(']).unwrap_or(whole.len()));
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    let (subject, words) = rest.strip_prefix('(').and_then(|r| r.split_once(')')).unwrap_or(("", rest));
+    (to, subject, words)
+}
+
+/// Words in as many messages as they take, or nothing if those are too many.
+fn parts(from: &[u8], protocol: u8, words: &str, time: i64, reference: u8) -> Option<Vec<Vec<u8>>> {
     // What must not be torn apart, in bytes or in seven-bit characters.
     let narrow: Option<Vec<Vec<u8>>> = words.chars().map(septets).collect();
     let is_narrow = narrow.is_some();
@@ -162,10 +214,10 @@ pub fn deliver(from: &str, words: &str, time: i64, reference: u8) -> Result<Vec<
         parts.last_mut().unwrap().extend(unit);
     }
     if parts.len() > PARTS {
-        return Err("The text is too long.");
+        return None;
     }
     let count = parts.len() as u8;
-    Ok(parts.iter().enumerate().map(|(i, part)| {
+    Some(parts.iter().enumerate().map(|(i, part)| {
         let header = [5, 0, 3, reference, count, i as u8 + 1];
         let (length, data) = match (is_narrow, whole) {
             (true, true) => (part.len(), pack(part, 0)),
@@ -179,7 +231,7 @@ pub fn deliver(from: &str, words: &str, time: i64, reference: u8) -> Result<Vec<
         };
         let kind = if whole { DELIVER } else { DELIVER | HEADED };
         let alphabet = if is_narrow { NARROW } else { WIDE };
-        [&[kind], &from[..], &[0, alphabet], &stamp(time), &[length as u8], &data].concat()
+        [&[kind], from, &[protocol, alphabet], &stamp(time), &[length as u8], &data].concat()
     }).collect())
 }
 
@@ -201,6 +253,7 @@ pub fn push(from: &str, data: &[u8], time: i64, reference: u8) -> Result<Vec<Vec
 /// A message a phone sends: all of a text, or a part of it.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Part {
+    /// A number, or `TO_CENTRE` for email.
     pub to: String,
     /// UTF-16, since a character may be torn between parts.
     pub words: Vec<u16>,
@@ -218,10 +271,10 @@ pub fn submitted(message: &[u8]) -> Option<Part> {
         return None;
     }
     let (address, rest) = rest.split_at_checked(digits.div_ceil(2) as usize)?;
-    let to = number(kind, address);
     // How long the network may keep trying takes 0, 1 or 7 bytes.
     let validity = [0, 7, 1, 7][(first >> 3 & 3) as usize];
-    let ([_, alphabet], rest) = rest.split_first_chunk::<2>()?;
+    let ([protocol, alphabet], rest) = rest.split_first_chunk::<2>()?;
+    let to = if *protocol == MAIL { TO_CENTRE.into() } else { number(kind, address) };
     let (&length, data) = rest.get(validity..)?.split_first()?;
     // The header: parts are numbered with a reference of one byte or two.
     let mut part = Part { to, count: 1, index: 1, ..Part::default() };
@@ -328,6 +381,55 @@ mod tests {
             assert!(from(wrong).is_err(), "{wrong}");
         }
         assert_eq!(back(&deliver("+1555", "x", 0, 0).unwrap()[0]).to, "+1555");
+    }
+
+    #[test]
+    fn mail_to_the_phone() {
+        let sent = |subject: &str, words: &str| {
+            let messages = mail("anna@example.com", subject, words, 0, 1).unwrap();
+            assert!(messages.iter().all(|m| m[1..7] == [7, PLAIN, 0x55, 0x05, 0x01, 0xf0] && m[7] == MAIL));
+            assert!(messages.iter().all(|m| back(m).to == TO_CENTRE));
+            joined(&messages)
+        };
+        assert_eq!(sent("Plans", "Hello"), "anna@example.com(Plans)Hello");
+        assert_eq!(sent("", "Hello"), "anna@example.com Hello");
+        assert_eq!(sent("", "(1) Hello"), "anna@example.com()(1) Hello");
+        assert_eq!(sent("Grüße Ω", &"Привет ".repeat(80)), "anna@example.com(Grüße Ω)".to_string() + &"Привет ".repeat(80));
+        assert_eq!(mail("a@b", "", &"a".repeat(1527), 0, 1), None);
+        assert_eq!(subject(" Plans (July)\nx "), Ok("Plans [July] x".into()));
+        assert!(subject(&"a".repeat(100)).is_ok() && subject(&"a".repeat(101)).is_err());
+    }
+
+    #[test]
+    fn mail_from_the_phone() {
+        // As the phone sent it.
+        let hex = "1100038155f53200ff2561b73b0c28e3c36d38bbec1abfdb2094b4a80321dfec34399c07c1d961f73c8504";
+        let sent: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..][..2], 16).unwrap()).collect();
+        let part = submitted(&sent).unwrap();
+        let words = String::from_utf16(&part.words).unwrap();
+        assert_eq!((&part.to[..], mailed(&words)), (TO_CENTRE, ("anna@example.com", "RE: Holiday plans", "H")));
+        for (whole, parts) in [
+            ("you@files.com H", ("you@files.com", "", "H")),
+            ("you@files.com (Hi)", ("you@files.com", "Hi", "")),
+            ("you@files.com(Hi) there (x)", ("you@files.com", "Hi", " there (x)")),
+            ("you@files.com (open", ("you@files.com", "", "(open")),
+            ("you@files.com", ("you@files.com", "", "")),
+            ("", ("", "", "")),
+            ("é(ü)я", ("é", "ü", "я")),
+        ] {
+            assert_eq!(mailed(whole), parts);
+        }
+    }
+
+    #[test]
+    fn addresses() {
+        for good in ["anna@example.com", "a.b-c_d+e@x-y.co", "1@2", "x@home"] {
+            assert_eq!(address(good), Ok(()), "{good}");
+        }
+        for wrong in ["", "anna", "@home", "anna@", "a@b@c", "a b@c", "a@b c", ".a@b", "a@b.", "a@b..c", "a(b)@c", "ä@b", "a@b,c@d", "a/b@c", "a\n@b"] {
+            assert!(address(wrong).is_err(), "{wrong}");
+        }
+        assert!(address(&format!("{}@b", "a".repeat(59))).is_err());
     }
 
     #[test]
