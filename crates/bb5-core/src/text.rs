@@ -60,7 +60,7 @@ fn letters(septets: &[u8]) -> Vec<u16> {
 
 /// What a text is for: words as they are, or email through the operator's centre (GSM 03.40, 3.8 and 9.2.3.9).
 const ORDINARY: u8 = 0;
-const MAIL: u8 = 0x32;
+pub const MAIL: u8 = 0x32;
 /// The made-up centre's number, and what stands for it as the other end of the phone's email.
 pub const CENTRE: &str = "5550100";
 pub const TO_CENTRE: &str = "@";

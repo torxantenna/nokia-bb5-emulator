@@ -1,2 +1,2 @@
-  59.70 s  2721500899 instructions 6b418811bd5ff910 the viewfinder
-  67.00 s  2970666649 instructions 8e620240186225f9 the photo
+  59.70 s  2721341115 instructions d025ea32b576d573 the viewfinder
+  67.00 s  2970506842 instructions 8ab817ec11a7cdc2 the photo

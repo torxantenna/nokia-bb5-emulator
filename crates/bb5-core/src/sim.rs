@@ -4,6 +4,7 @@
 //! the pattern 123456789. It holds no keys; the answer to a network's challenge is a constant.
 
 use crate::state::{self, Error, State};
+use crate::text;
 
 /// Codes a new SIM has.
 pub const PIN: &str = "0000";
@@ -42,6 +43,27 @@ const NO_NAME: [u8; 17] = {
     n[0] = 1;
     n
 };
+
+/// How to send messages (GSM 11.11, 10.5.6).
+const SMSP: u16 = 0x6f42;
+
+/// A record of it: through the made-up message centre +1 555 010 0000, kept for a day, as plain text, or as email to
+/// the number of the centre for it.
+fn settings(name: &str, mail: Option<&str>) -> Vec<u8> {
+    let mut out = vec![0xff; 40];
+    out[..name.len()].copy_from_slice(name.as_bytes());
+    // What the record has: a bit is 0 for each of receiver, message centre, protocol, alphabet and time.
+    out[12] = 0xe1;
+    if let Some(number) = mail {
+        out[12] = 0xe0;
+        let digits = swapped(number);
+        out[13..15].copy_from_slice(&[number.len() as u8, 0x81]);
+        out[15..15 + digits.len()].copy_from_slice(&digits);
+    }
+    out[25..33].copy_from_slice(&[&[7, 0x91], &swapped("15550100000")[..]].concat());
+    out[37..].copy_from_slice(&[if mail.is_some() { text::MAIL } else { 0 }, 0, 167]);
+    out
+}
 
 #[derive(Clone, Default, PartialEq)]
 pub struct File {
@@ -153,7 +175,7 @@ impl Sim {
         records(0x6f3b, RECORDS, PIN2, NAME + NUMBER, 10);
         // Messages, their numbering and their delivery reports.
         records(0x6f3c, RECORDS, PIN1, 176, 20);
-        records(0x6f42, RECORDS, PIN1, 28 + 12, 2);
+        records(SMSP, RECORDS, PIN1, 28 + 12, 2);
         records(0x6f47, RECORDS, PIN1, 30, 5);
         // Own numbers.
         records(0x6f40, RECORDS, PIN1, NAME + NUMBER, 2);
@@ -163,13 +185,8 @@ impl Sim {
         records(0x6f4a, RECORDS, PIN1, 13, 5);
         records(0x6f4b, RECORDS, PIN2, 13, 5);
         // How to send messages: through the made-up centre +1 555 010 0000, as plain text, kept for a day.
-        let mut settings = vec![0xff; 40];
-        settings[..12].copy_from_slice(b"Test network");
-        settings[12] = 0xe1;
-        settings[25..32].copy_from_slice(&[&[7, 0x91], &swapped("15550100000")[..5]].concat());
-        settings[32] = 0xf0;
-        settings[37..].copy_from_slice(&[0, 0, 167]);
-        sim.set_record(TELECOM, 0x6f42, 0, &settings);
+        sim.set_record(TELECOM, SMSP, 0, &settings("Test network", None));
+        sim.set_record(TELECOM, SMSP, 1, &settings("Email", Some(text::CENTRE)));
         let messages = sim.file_mut(TELECOM, 0x6f3c).unwrap();
         messages.data.iter_mut().step_by(176).for_each(|status| *status = 0);
         for (id, kind) in [(0x6f4a, 0), (0x6f4b, 0), (0x6f47, 0)] {
@@ -203,6 +220,11 @@ impl Sim {
         // The name that our cards used to have.
         if let Some(name) = sim.file_mut(GSM, SPN).filter(|f| f.data.starts_with(b"\x01Test SIM\xff")) {
             name.data = NO_NAME.to_vec();
+        }
+        // The email centre that they did not have. Cards of ours only, and only where there is nothing yet.
+        let ways: Vec<&[u8]> = sim.records(TELECOM, SMSP).collect();
+        if ways == [&settings("Test network", None)[..], &[0xff; 40]] {
+            sim.set_record(TELECOM, SMSP, 1, &settings("Email", Some(text::CENTRE)));
         }
         Ok(sim)
     }
@@ -695,6 +717,16 @@ mod tests {
         let now = old.fingerprint();
         old.file_mut(GSM, SPN).unwrap().data[1..9].copy_from_slice(b"Test SIM");
         assert!(old.fingerprint() != now && Sim::from_bytes(&old.to_bytes()).unwrap().fingerprint() == now);
+        // Email centres are for our cards without any.
+        old.set_record(TELECOM, SMSP, 1, &[0xff; 40]);
+        assert!(Sim::from_bytes(&old.to_bytes()).unwrap().fingerprint() == now);
+        for (record, other) in [(1, [1; 40]), (0, [0xff; 40])] {
+            let mut own = old.clone();
+            own.set_record(TELECOM, SMSP, record, &other);
+            let back = Sim::from_bytes(&own.to_bytes()).unwrap();
+            assert!(back.records(TELECOM, SMSP).eq(own.records(TELECOM, SMSP)));
+        }
+        old.set_record(TELECOM, SMSP, 1, &settings("Email", Some(text::CENTRE)));
         old.file_mut(GSM, SPN).unwrap().data[1..9].copy_from_slice(b"Someones");
         assert!(Sim::from_bytes(&old.to_bytes()).unwrap().fingerprint() == old.fingerprint());
     }

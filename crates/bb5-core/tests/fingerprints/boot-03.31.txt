@@ -1,2 +1,2 @@
-  45.00 s  2178431727 instructions fcae2ab438315225 idle
-  58.00 s  2339456735 instructions 3237fa271e6ede25 off
+  45.00 s  2178356295 instructions 509269b2c05de8ce idle
+  57.00 s  2335229417 instructions c15fb31a7ba9ea8a off

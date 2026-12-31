@@ -1,3 +1,3 @@
-  49.10 s  2266880769 instructions f9aa09801b82a589 closed
-  63.70 s  2502755436 instructions 0ece16365e6b6ab0 the picture
-  78.20 s  2726892473 instructions 1338e1e67617793b the tune
+  49.10 s  2267896459 instructions bf3dfc09e2a032e8 closed
+  63.70 s  2505287312 instructions 3b53fe5daf736141 the picture
+  78.20 s  2729044925 instructions cb86541458bed45f the tune

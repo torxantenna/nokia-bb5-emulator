@@ -1,4 +1,4 @@
-  40.00 s  2488466180 instructions 7c6fc5dd0b924642 a text has come
-  46.60 s  2631082463 instructions 4e9e879f0bf36930 the text is shown
-  56.00 s  2826099544 instructions 6a467c5292b1ca39 the answer is sent
-  94.30 s  3562267621 instructions 409bd14c0b9e3e48 the late texts are there
+  40.00 s  2488056487 instructions 53737754d1a9bfea a text has come
+  46.60 s  2630732664 instructions 032c6c4e0be491ce the text is shown
+  56.00 s  2825763877 instructions cf41a5021ce3f43f the answer is sent
+  94.30 s  3562254667 instructions 932a059438e216a8 the late texts are there

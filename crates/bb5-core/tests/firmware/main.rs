@@ -13,6 +13,7 @@ mod contacts;
 mod files;
 mod internet;
 mod java;
+mod mail;
 mod microphone;
 mod network;
 mod pictures;
