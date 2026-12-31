@@ -5,7 +5,7 @@ browser or as a desktop program. Both use the same Rust core, so they behave the
 
 **Works:** firmware 03.43 and 03.31 start and reach the idle screen; menus, dialling, text entry, both displays,
 the fold, clock, power off and on, key tones, ringtones and music, a memory card, a made-up SIM
-card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts, messages with pictures and tunes, and calls without speech,
+card with contacts, messages and PIN, the camera, the voice recorder, a made-up network with signal, a name, texts, email, messages with pictures and tunes, and calls without speech,
 the web browser with a start page, files of yours and, on the desktop, real websites in a simple form, and saving the phone.
 
 **Does not:** speech in calls, Bluetooth, USB, video recording. The DSP, the radio and the boot
@@ -42,7 +42,7 @@ Linux with X11 only. Building it on Linux needs the ALSA development files (`lib
 
 ## Network, calls and texts
 
-The phone finds a made-up GSM network called Emulator, and uses it with its own software, as it would a real one. The network exists only inside the emulator: no call, text, picture or tune leaves it, not even to an
+The phone finds a made-up GSM network called Emulator, and uses it with its own software, as it would a real one. The network exists only inside the emulator: no call, text, email, picture or tune leaves it, not even to an
 emergency number, and none can come in from outside.
 
 Dial any number on the phone, press Send, and decide what happens at the other end: it answers, is busy, or hangs up.
@@ -53,7 +53,8 @@ You can also call the phone, from any number or from a withheld one, and answer 
 | Other end answers, is busy, hangs up | **Answer**, **Busy**, **Hang up** | Ctrl+A, Ctrl+B, Ctrl+H |
 | Call the phone | Type a number, **Call the phone** | Ctrl+L, from the number given with `--caller` |
 | Text the phone | Type a number or name and the words, **Send to the phone** | In the terminal: `text 5551234 Hello`, `text "My Bank" Hello` |
-| Texts from the phone | Listed in the panel | Printed in the terminal |
+| Email the phone | Give an address such as `anna@example.com` in place of the number, a subject and the words | In the terminal: `mail anna@example.com "Holiday plans" Hello` |
+| Texts and email from the phone | Listed in the panel | Printed in the terminal |
 | Picture message to the phone | **Add picture**, then as a text | In the terminal: `picture 5551234 photo.jpg Hello` |
 | Tune to the phone | **Add tune**, then as a text; also together with a picture | In the terminal: `tune 5551234 song.mp3 Hello`; with a picture: `card 5551234 photo.jpg song.mp3 Hello` |
 | Pictures and sounds from the phone | Shown in the panel, with a link to save them | Saved in the folder given with `--pictures FOLDER`; without it, type `save 5551234 photo.jpg` |
@@ -66,10 +67,16 @@ While its screen is dark, it shows a new name or strength only when you press a 
 Texts to the phone can have up to 1530 characters, or 670 with letters or signs that the network's own alphabet lacks;
 they wait until the phone is ready. The browser keeps the last 100 texts with the phone until you clear them.
 
+Email uses the phone's own message editor and inbox. On the phone, write a message and give an email address in place of a number: hold # for letters, and press 1 twice for @.
+Or press Reply, and the phone fills in the address and "RE:" with the subject. Nothing has to be set up. Nobody gets that email but you: the operator's email centre, and
+everyone with an address, are ours. Email to the phone can have up to 10,000 characters. If it is too long for a text, or has a picture or tune, it goes as a picture message.
+Brackets in a subject become [ ], as the phone takes the first ")" for its end. The menu item Mobile Email is another program and [does not open](docs/MISSING.md).
+A phone saved by a version of the emulator without email starts again once, as its SIM card gets the number of the email centre; its settings and data are kept.
+
 Picture messages carry one picture (JPEG, PNG, GIF, or whatever else the browser or program can read) and up to 1000 characters. The emulator makes the picture fit first,
 at most 640x640 and mostly below 100 KB; GIFs up to 100 KB stay as they are and may move. The phone fetches it by itself, at 2 KB a second, and then says "1 message".
 To send one from the phone, open Messaging, New message, Message, and go down to the picture symbol: it takes a new photo or one from its folders.
-It makes photos smaller, to about 9 KB. Its audio messages work too, and come out as AMR files. Up to 8 MB of files stay with the phone; then the oldest go.
+It makes photos smaller, to about 9 KB. Anything that you send while the phone fetches a message leaves after that. Its audio messages work too, and come out as AMR files. Up to 8 MB of files stay with the phone; then the oldest go.
 
 Tunes to the phone can be MIDI, MP3, AMR, AAC, M4A or WAV files. They go as they are, and play when you press **Play**. A message has room for 600 KB, as the phone itself
 refuses more; at 2 KB a second that takes five minutes. Larger files can go on the memory card. To keep a tune, open the message and choose Options, Objects, the tune,

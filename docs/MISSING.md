@@ -87,7 +87,7 @@ over its blocks is in the [radio study](radio-study.md).
 | Real websites | On the desktop only, and in a simple form: no scripts, styles, films or SVG pictures. The browser version reaches only our start page and files of yours, as a web page may not read other sites |
 | Secure pages (`https`) | Refused. The phone's own encryption is from its time |
 | Messages with files | The operator's message server is ours. To the phone they carry one picture, one tune and words; videos not yet. We refuse more than 600 KB, where the phone itself says "Message too large"; the real operator's limit, and what its server did with larger ones, we do not know. See the [study](picture-messages-study.md) |
-| Email | Mobile Email needs certificates that we lack, and accounts (IMAP, POP) are switched off in this model. Email by text message works in the phone, but our network does not offer it yet. See the [study](email-study.md) |
+| Email | Mobile Email needs certificates that we lack, and accounts (IMAP, POP) are switched off in this model. Email in the message editor works, with an email centre of ours; how the real operator's worked, and whether there was one, we do not know. See the [study](email-study.md) |
 | Instant messages, the shops | They have nothing to connect to |
 | Fast packet data | One timeslot, about 2 KB a second. A real network gave the phone up to four, and EDGE; ours offers neither |
 | Packet data on Osmocom's network | Not passed on |

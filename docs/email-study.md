@@ -50,3 +50,18 @@ How AT&T's centre worked, and whether it offered one at all, was not looked into
 3. **Tests** with both versions, and the documents.
 
 That is small work with low risk, as the parts exist.
+
+## Since the study
+
+Email is part of the emulator now, as described above. New findings, on both versions unless noted:
+
+- **Typed by hand:** an address in place of a number works. As soon as it has an @, the editor shows a field for a subject. Email without words leaves too.
+- **Several receivers**, and numbers mixed with addresses, work: the phone sends each its own message (03.43).
+- **Contacts:** Options, Use detail, E-mail address, Save puts a sender's address in a new contact. Add recipient, Contacts then offers it (03.43).
+- **Long email to the phone** of 10,000 characters arrives as a picture message without a picture, and can be scrolled (03.43). From the phone, 340 characters went as three texts (03.43).
+- **Letters:** Greek and Cyrillic arrive (03.43). From the phone, only letters of the network's own alphabet were tried, such as ù and å.
+- **Subjects** end at the first ")", whatever follows (03.43). Words that begin with "(" would be taken for a subject, so the centre then sends an empty one.
+- **Cards and phones from before** answer email without asking for a number, once the card has its new record and the phone has started again.
+- **While the phone fetches a message** it keeps its own texts and email back, and sends them afterwards (03.43).
+- **A photo to an address** leaves as a picture message.
+- **A `mailto:` link** with three receivers, brackets and ß did nothing (03.43). Which of these it was, was not examined.

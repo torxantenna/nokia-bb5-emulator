@@ -6,7 +6,6 @@ What could be added next, in the suggested order. Nothing here is started or pro
 | Feature | What you would get | Effort and risk |
 |---|---|---|
 | Ready-made downloads | Windows, macOS and Linux programs built automatically, with no Rust setup. It would also show whether the emulator builds on Windows and macOS; someone still has to try it there | Small, low risk |
-| Email | Write to the phone from an email address, with a subject, and get its answers, through the phone's own message editor. Nothing goes to real addresses | Small, low risk. The [study](email-study.md) tried it with both versions |
 
 ## Not planned
 
@@ -40,4 +39,5 @@ What could be added next, in the suggested order. Nothing here is started or pro
 - Internet: real websites in a simple form, on the desktop, once switched on
 - Picture messages: pictures and words to and from the computer, with the phone's own message editor and camera
 - Tunes in messages to the phone, also as its ringtone
+- Email to and from the phone, inside the emulator, with the phone's own message editor
 - Made-up GSM network: signal bars, a name, texts, and calls without speech, in both directions, through the phone's own GSM software
