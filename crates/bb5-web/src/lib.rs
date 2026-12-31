@@ -355,17 +355,23 @@ pub extern "C" fn texts(time: f64) {
     })
 }
 
-/// Send the phone a text from this number or name. Returns 1, or 0 with a message in the output.
+/// Send the phone a text from this number or name, or email from this address, which alone has a subject. Returns 1, or 0 with a message in the output.
 ///
 /// # Safety
-/// See `take`; both are UTF-8.
+/// See `take`; all are UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn text(from: *mut u8, from_length: usize, words: *mut u8, words_length: usize, time: f64) -> u32 {
+pub unsafe extern "C" fn text(from: *mut u8, from_length: usize, subject: *mut u8, subject_length: usize, words: *mut u8, words_length: usize, time: f64) -> u32 {
     let from = String::from_utf8_lossy(&take(from, from_length)).into_owned();
+    let subject = String::from_utf8_lossy(&take(subject, subject_length)).into_owned();
     let words = String::from_utf8_lossy(&take(words, words_length)).into_owned();
     with(|m| {
         let files = std::mem::take(&mut m.enclosed);
-        let send = |n: &mut Network| if files.is_empty() { n.text(&from, &words, time as i64) } else { n.message(&from, &words, files, time as i64) };
+        let time = time as i64;
+        let send = |n: &mut Network| match files.is_empty() {
+            _ if from.contains('@') => n.mail(&from, &subject, &words, files, time),
+            true => n.text(&from, &words, time),
+            false => n.message(&from, &words, files, time),
+        };
         let done = m.network(|n, _| send(n)).unwrap_or(Err("There is no phone."));
         m.result(done.map(|_| Vec::new()).map_err(Into::into))
     })

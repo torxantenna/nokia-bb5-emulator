@@ -419,13 +419,13 @@ const actions = {
     const bytes = new TextEncoder().encode(number);
     wasm.ring(pass(bytes), bytes.length);
   },
-  text({ from, words, files }) {
-    const [who, what] = [from, words].map(part => new TextEncoder().encode(part));
+  text({ from, subject, words, files }) {
+    const [who, about, what] = [from, subject, words].map(part => new TextEncoder().encode(part));
     for (const { name, bytes } of files) {
       const title = new TextEncoder().encode(name);
       wasm.text_enclose(pass(title), title.length, pass(new Uint8Array(bytes)), bytes.byteLength);
     }
-    const sent = wasm.text(pass(who), who.length, pass(what), what.length, clock());
+    const sent = wasm.text(pass(who), who.length, pass(about), about.length, pass(what), what.length, clock());
     postMessage({ type: 'texted', problem: sent ? '' : text() });
   },
   // A file of a text, under the name that the page has for it.

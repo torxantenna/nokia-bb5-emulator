@@ -41,6 +41,7 @@ function showTexts() {
     other.title = 'Write from this number';
     other.onclick = () => {
       $('text-from').value = who;
+      fromChanged();
       $('text-words').focus();
     };
     const when = new Date(time * 1000).toLocaleString([], { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' });
@@ -150,6 +151,7 @@ const handle = {
     $('text-problem').hidden = !problem;
     if (problem) return;
     $('text-words').value = '';
+    $('text-subject').value = '';
     attach(null);
     attachTune(null);
   },
@@ -430,8 +432,15 @@ $('ring').onsubmit = event => {
 };
 $('text').onsubmit = event => {
   event.preventDefault();
-  send('text', { from: $('text-from').value, words: $('text-words').value, files: [attached, tune].filter(Boolean) });
+  send('text', { from: $('text-from').value, subject: $('text-subject').value, words: $('text-words').value, files: [attached, tune].filter(Boolean) });
 };
+// Email has a subject, and more room.
+function fromChanged() {
+  const mail = $('text-from').value.includes('@');
+  $('text-mail').hidden = !mail;
+  $('text-words').maxLength = mail ? 10000 : 1530;
+}
+$('text-from').oninput = fromChanged;
 // A picture for the phone, whose screen has 240x320 dots and which gets about 2 KB a second.
 let attached = null, tune = null;
 const ROOM = 600 << 10;

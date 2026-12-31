@@ -175,6 +175,22 @@ const pixels = page => page.evaluate(() => {
     await page.locator('#network').screenshot({ path: path.join(out, 'texts.png') });
     await tap('Escape', 2);
     await tap('Escape', 5);
+    // Email, whose subject the phone gives back in its answer.
+    await page.fill('#text-from', 'anna@example.com');
+    await page.fill('#text-subject', 'Plans (July)');
+    await page.fill('#text-words', 'Hello');
+    await page.click('#text button:not([type])');
+    await exact(at += 96e6 * 12);
+    await page.screenshot({ path: path.join(out, 'mail.png') });
+    await page.evaluate(() => document.activeElement.blur());
+    for (const key of ['Enter', 'Enter']) await tap(key, 3);
+    await tap('4', 2);
+    await tap('Enter', 10);
+    check(String((await texts()).slice(2)) === '|anna@example.com|Plans [July]\nHello,sent|anna@example.com|RE: Plans [July]\nG', `the phone answers email ${(await texts()).slice(2)}`);
+    await tap('Escape', 2);
+    await tap('Escape', 5);
+    await page.fill('#text-from', '+1 555 0100');
+    check(await page.isHidden('#text-subject'), 'only email has a subject');
     // A picture for the phone: large, red above and blue below.
     const twoColours = await page.evaluate(async () => {
       const canvas = Object.assign(document.createElement('canvas'), { width: 1200, height: 900 }), context = canvas.getContext('2d');
@@ -209,7 +225,7 @@ const pixels = page => page.evaluate(() => {
     await tap('ArrowDown', 1);
     for (const key of ['Enter', 'Enter', 'Enter', 'Enter']) await tap(key, 7);
     await exact(at += 96e6 * 15);
-    check((await texts())[3] === 'sent|555|H' && (await pictures())[1] === '360 480 sent', `a photo comes from the phone ${(await texts())[3]} ${(await pictures())[1]}`);
+    check((await texts())[5] === 'sent|555|H' && (await pictures())[1] === '360 480 sent', `a photo comes from the phone ${(await texts())[5]} ${(await pictures())[1]}`);
     const kept = page.waitForEvent('download');
     await page.click('#conversation .sent a');
     const keptPhoto = fs.readFileSync(await (await kept).path());
@@ -433,7 +449,7 @@ const pixels = page => page.evaluate(() => {
     await page.screenshot({ path: path.join(out, 'sim.png'), fullPage: true });
     await page.setViewportSize({ width: 380, height: 800 });
     check(await page.inputValue('#network-name') === 'Test Net' && await page.inputValue('#network-strength') === '40', 'the network is kept with the phone');
-    check((await texts()).length === 5 && (await pictures()).length === 2 && await page.locator('#conversation audio').count() === 1, 'and so are the texts, pictures and tunes');
+    check((await texts()).length === 7 && (await pictures()).length === 2 && await page.locator('#conversation audio').count() === 1, 'and so are the texts, pictures and tunes');
     await page.click('#clear-texts');
     await page.waitForFunction(() => document.getElementById('conversation').hidden);
     check((await texts()).length === 0, 'until they are cleared');
