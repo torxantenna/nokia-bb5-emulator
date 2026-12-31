@@ -10,11 +10,13 @@ use std::sync::mpsc::{channel, Receiver};
 const HELP: &str = "Type here to text the phone:
   text 5551234 Words      from a number
   text \"My Bank\" Words    from a name of up to 11 characters; quotes are for spaces
+  mail anna@example.com \"Holiday plans\" Words    email, with its subject; \"\" for none
   picture 5551234 photo.jpg Words    the same with a picture; the words can be left out
   tune 5551234 song.mp3 Words        the same with a tune: MIDI, MP3, AMR, AAC, M4A or WAV
   card 5551234 photo.jpg song.mp3 Words    the same with both
+In these, an email address can stand for the number.
   save 5551234 photo.jpg   write the picture that the phone last sent to this number into a new file
-Texts from the phone appear here too. No text, picture or tune ever leaves the emulator.";
+Texts and email from the phone appear here too. No text, email, picture or tune ever leaves the emulator.";
 pub const OSMOCOM: &str = "The network is Osmocom's: call or text from another phone on it.";
 
 /// Lines typed in the terminal. Without one, there are none.
@@ -43,7 +45,9 @@ pub fn listen() -> Receiver<String> {
 enum Command<'a> {
     /// Who a text is from, and its words.
     Text(&'a str, &'a str),
-    /// The same, with a picture between.
+    /// The sender's address, the subject and the words of email.
+    Mail(&'a str, &'a str, &'a str),
+    /// A text with a picture between.
     Picture(&'a str, &'a str, &'a str),
     Tune(&'a str, &'a str, &'a str),
     /// With a picture and a tune.
@@ -67,6 +71,7 @@ fn parse(line: &str) -> Option<Command<'_>> {
     let (who, rest) = first(rest)?;
     match command {
         "text" => Some(Command::Text(who, rest)).filter(|_| !rest.is_empty()),
+        "mail" => first(rest).map(|(subject, words)| Command::Mail(who, subject, words)),
         "picture" => first(rest).map(|(file, words)| Command::Picture(who, file, words)),
         "tune" => first(rest).map(|(file, words)| Command::Tune(who, file, words)),
         "card" => first(rest).and_then(|(picture, rest)| first(rest).map(|(tune, words)| Command::Card(who, picture, tune, words))),
@@ -126,6 +131,7 @@ pub fn act(line: &str, network: Option<&mut Network>, osmocom: bool) -> String {
     let Some(network) = network else { return "There is no phone yet.".into() };
     let sent = match command {
         Command::Text(from, words) => network.text(from, words, local_time()).map(|_| String::new()).map_err(String::from),
+        Command::Mail(from, subject, words) => network.mail(from, subject, words, Vec::new(), local_time()).map(|_| String::new()).map_err(String::from),
         Command::Picture(from, file, words) => enclose(network, from, Some(file), None, words),
         Command::Tune(from, file, words) => enclose(network, from, None, Some(file), words),
         Command::Card(from, picture, tune, words) => enclose(network, from, Some(picture), Some(tune), words),
@@ -163,8 +169,9 @@ impl Teller {
         let (mut said, mut to) = (Vec::new(), None);
         for text in network.texts() {
             let Text { id, sent, who, words, fate, files, .. } = text;
+            let mail = who.contains('@');
             if *sent && *id > self.last {
-                said.push(format!("{} to {who}: {words}", if files.is_empty() { "Text" } else { "Picture message" }).trim_end().into());
+                said.push(format!("{} to {who}: {words}", if !files.is_empty() { "Picture message" } else if mail { "Email" } else { "Text" }).trim_end().into());
                 match pictures {
                     _ if files.is_empty() => {}
                     Some(folder) => said.extend(match bb5_photo::store(folder, text) {
@@ -181,7 +188,7 @@ impl Teller {
                 self.waiting.push(*id);
             } else if *fate != Fate::Waiting && self.waiting.contains(id) {
                 self.waiting.retain(|w| w != id);
-                said.push(format!("The phone {} the {} from {who}.", if *fate == Fate::Lost { "did not take" } else { "has" }, if files.is_empty() { "text" } else { "message" }));
+                said.push(format!("The phone {} the {} from {who}.", if *fate == Fate::Lost { "did not take" } else { "has" }, if mail { "email" } else if files.is_empty() { "text" } else { "message" }));
             }
         }
         self.last = network.texts().back().map_or(self.last, |t| t.id.max(self.last));
@@ -198,11 +205,13 @@ mod tests {
         assert_eq!(parse("text 5551234 Hello  you \n"), Some(Command::Text("5551234", "Hello  you")));
         assert_eq!(parse(" text \"My Bank\" Hello"), Some(Command::Text("My Bank", "Hello")));
         assert_eq!(parse("picture 555 \"a b.jpg\" Hello you"), Some(Command::Picture("555", "a b.jpg", "Hello you")));
+        assert_eq!(parse("mail a@b \"My plans\" Hello you"), Some(Command::Mail("a@b", "My plans", "Hello you")));
+        assert_eq!(parse("mail a@b \"\" Hello"), Some(Command::Mail("a@b", "", "Hello")));
         assert_eq!(parse("picture 555 a.jpg"), Some(Command::Picture("555", "a.jpg", "")));
         assert_eq!(parse("tune 555 a.mid Hello you"), Some(Command::Tune("555", "a.mid", "Hello you")));
         assert_eq!(parse("card 555 a.jpg \"b c.mid\" Hello"), Some(Command::Card("555", "a.jpg", "b c.mid", "Hello")));
         assert_eq!(parse("save 555 \"a b.jpg\""), Some(Command::Save("555", "a b.jpg")));
-        for wrong in ["picture 555", "tune 555", "card 555 a.jpg", "save 555", "save 555 a b", "picture", "text", "text 555", "texts 555 a", "text \"My Bank Hello", "hello", "text 555 "] {
+        for wrong in ["mail a@b", "picture 555", "tune 555", "card 555 a.jpg", "save 555", "save 555 a b", "picture", "text", "text 555", "texts 555 a", "text \"My Bank Hello", "hello", "text 555 "] {
             assert_eq!(parse(wrong), None, "{wrong}");
         }
     }
@@ -220,6 +229,14 @@ mod tests {
         assert_eq!(act("text 556 Hello", Some(&mut n), false), "On its way.");
         assert_eq!(teller.tell(&mut n, None), (vec![], None));
         assert_eq!(teller.waiting, [1, 2]);
+        assert!(act("mail 556 a b", Some(&mut n), false).starts_with("This is not an email address"));
+        assert_eq!(act("mail a@b Plans Hello", Some(&mut n), false), "On its way.");
+        teller.tell(&mut n, None);
+        n.gsm.texts.settled = vec![(3, true)];
+        n.gsm.texts.arrived = vec![[&[1, 1, 3, 0x81, 0x55, 0xf5, 0x32, 4, 8][..], b"a@b (R)x"].concat()];
+        n.collect();
+        let said = teller.tell(&mut n, None);
+        assert_eq!(said, (vec!["The phone has the email from a@b.".into(), "Email to a@b: R\nx".into()], Some("a@b".into())));
     }
 
     #[test]
